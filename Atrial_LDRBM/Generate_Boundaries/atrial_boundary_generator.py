@@ -432,9 +432,8 @@ class AtrialBoundaryGenerator:
 
 
 
-            except Exception:
-                logger.exception("ERROR during LA ring detection/marking")
-                return {}
+            except Exception as error:
+                raise RuntimeError("LA ring detection/marking failed") from error
 
         return {}
 
@@ -632,9 +631,8 @@ class AtrialBoundaryGenerator:
                 return final_ra_centroids
 
 
-            except Exception:
-                logger.exception("Error during RA ring detection/marking")
-                return {}
+            except Exception as error:
+                raise RuntimeError("RA ring detection/marking failed") from error
 
         return {}
 

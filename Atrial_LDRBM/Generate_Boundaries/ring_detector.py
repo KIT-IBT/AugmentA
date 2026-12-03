@@ -24,6 +24,12 @@ try:
 except ImportError:
     from logging_setup import logger
 
+# MV plus two left and two right PVs: each PV side is split into superior/inferior by 2-cluster KMeans.
+MIN_LA_RINGS = 5
+# TV plus SVC and IVC: the non-TV rings are split into two clusters by KMeans.
+MIN_RA_RINGS = 3
+
+
 class Ring:
     """
     Represents a detected anatomical ring from the atrial surface.
@@ -106,6 +112,17 @@ class RingDetector:
                 return False
 
         return True
+
+    @staticmethod
+    def _require_min_rings(rings: list[Ring], minimum: int, atrium: str) -> None:
+        """Fail fast with an actionable message instead of an obscure numpy/KMeans error later on."""
+        if len(rings) >= minimum:
+            return
+        raise ValueError(
+            f"{atrium}: found {len(rings)} boundary ring(s), but at least {minimum} are required. "
+            "The surface is probably closed (orifices not cut); run with --open_orifices "
+            "or provide a mesh with opened veins and valves."
+        )
 
     def detect_rings(self, debug: bool = False) -> list[Ring]:
         """
@@ -247,6 +264,7 @@ class RingDetector:
         Marks the left atrial rings (MV and PVs) by assigning anatomical names, updating
         boundary tags in the b_tag array, and recording centroids.
         """
+        self._require_min_rings(rings, MIN_LA_RINGS, "LA")
 
         # Identify the Mitral Valve ring by choosing the ring with the most points
         mv_idx = np.argmax([r.np for r in rings])
@@ -304,6 +322,7 @@ class RingDetector:
         Marks the right atrial rings (TV, SVC, IVC, CS) by assigning anatomical names,
         updating the b_tag array with boundary tags, and recording centroids.
         """
+        self._require_min_rings(rings, MIN_RA_RINGS, "RA")
 
         # Identify the TV ring by choosing the closer of the two largest rings
         lengths = [r.np for r in rings]
