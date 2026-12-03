@@ -64,6 +64,14 @@ Example using an MRI segmentation to produce a bilayer atrial model:
 python main.py --mesh mesh/LA_MRI.vtp --closed_surface 0 --use_curvature_to_open 1 --atrium LA --open_orifices 1 --MRI 1
 ```
 
+Example opening a closed biatrial surface (LA and RA as two separate closed surfaces) to produce a biatrial bilayer
+model. Each atrium is opened separately; the apex file (`atrium,x,y,z` with rows `LAA` and `RAA`) tells LA from RA.
+Without it, both appendage apexes are picked interactively:
+
+```
+python main.py --mesh mesh/biatrial_closed.vtk --atrium LA_RA --open_orifices 1 --MRI 1 --use_curvature_to_open 1 --apex-file mesh/biatrial_closed_apexes.csv
+```
+
 Example using a closed surface derived from a MRI segmentation to produce a volumetric atrial model:
 
 ```
