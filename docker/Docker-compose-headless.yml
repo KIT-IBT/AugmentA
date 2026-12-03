@@ -5,7 +5,7 @@ services:
       context: .
       dockerfile: Dockerfile-headless
     volumes: #Replace with your data directory
-      - /Branch/To/Your/Data:/headless/data
+      - ${AUGMENTA_DATA_DIR:-../../data}:/headless/data  # set AUGMENTA_DATA_DIR to your data directory
       - ../:/headless/augmenta
     # Example: run the pipeline directly instead of an interactive shell
     # command: ["python", "main.py", "--help"]
@@ -20,7 +20,7 @@ services:
       context: .
       dockerfile: Dockerfile-headless-arm64
     volumes: #Replace with your data directory
-      - /Users/pm930l/Projects/data:/headless/data
+      - ${AUGMENTA_DATA_DIR:-../../data}:/headless/data  # set AUGMENTA_DATA_DIR to your data directory
       - ../:/headless/augmenta
     stdin_open: true
     tty: true
