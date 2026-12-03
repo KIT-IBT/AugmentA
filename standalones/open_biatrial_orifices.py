@@ -8,6 +8,7 @@ import os
 from typing import Callable, Dict, Tuple
 
 import numpy as np
+import pandas as pd
 import pyvista as pv
 
 try:
@@ -19,6 +20,8 @@ ATRIA = ("LA", "RA")
 APPENDAGE_OF_ATRIUM = {"LA": "LAA", "RA": "RAA"}
 BIATRIAL_PART_COUNT = 2
 BIATRIAL_CUT_FILENAME = "LA_RA_cutted.vtk"
+# Name the manual opener gives the picked orifice centres of a part mesh: <part basename>_orifices.csv
+PART_ORIFICE_FILE_SUFFIX = "_orifices.csv"
 
 Coordinate = Tuple[float, float, float]
 SingleAtriumOpener = Callable[[str, str], Tuple[str, int]]
@@ -72,6 +75,19 @@ def split_atria(meshpath: str, apex_coordinates: Dict[str, Coordinate], output_d
         part_paths[atrium] = os.path.join(output_dir, f"{atrium}.vtk")
         parts[part_index].save(part_paths[atrium])
     return part_paths
+
+
+def merge_part_orifice_files(meshpath: str, output_path: str) -> None:
+    """
+    Combine the orifice centres picked on the LA and RA parts into one orifice file for the biatrial mesh,
+    so later runs can pass it as orifice file instead of picking again. Does nothing if no part was picked.
+    """
+    part_files = [os.path.join(_parts_directory(meshpath), f"{atrium}{PART_ORIFICE_FILE_SUFFIX}") for atrium in ATRIA]
+    picked_files = [path for path in part_files if os.path.isfile(path)]
+    if not picked_files:
+        return
+    pd.concat([pd.read_csv(path) for path in picked_files]).to_csv(output_path, index=False)
+    logger.info(f"Saved biatrial orifice coordinates to: {output_path}")
 
 
 def _parts_directory(meshpath: str) -> str:

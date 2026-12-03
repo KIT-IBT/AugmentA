@@ -3,7 +3,8 @@ import os
 import pytest
 import pyvista as pv
 
-from standalones.open_biatrial_orifices import open_biatrial_orifices, split_atria, BIATRIAL_CUT_FILENAME
+from standalones.open_biatrial_orifices import open_biatrial_orifices, split_atria, merge_part_orifice_files, \
+    BIATRIAL_CUT_FILENAME
 
 LA_CENTER = (0.0, 0.0, 0.0)
 RA_CENTER = (50.0, 0.0, 0.0)
@@ -52,6 +53,20 @@ def test_split_atria_rejects_both_apexes_on_same_part(tmp_path):
 
     with pytest.raises(ValueError, match="same surface part"):
         split_atria(meshpath, {"LAA": LAA_APEX, "RAA": LAA_APEX}, str(tmp_path / "parts"))
+
+
+def test_merge_part_orifice_files_combines_both_atria(tmp_path):
+    meshpath = _write_biatrial_surface(str(tmp_path))
+    parts_dir = tmp_path / "biatrial_atria"
+    parts_dir.mkdir()
+    (parts_dir / "LA_orifices.csv").write_text("orifice_name,x,y,z\nmitral valve,1,2,3\n")
+    (parts_dir / "RA_orifices.csv").write_text("orifice_name,x,y,z\ntricuspid valve,4,5,6\n")
+    output_path = tmp_path / "biatrial_orifices.csv"
+
+    merge_part_orifice_files(meshpath, str(output_path))
+
+    assert output_path.read_text().splitlines() == [
+        "orifice_name,x,y,z", "mitral valve,1,2,3", "tricuspid valve,4,5,6"]
 
 
 def test_open_biatrial_orifices_opens_each_atrium_and_merges(tmp_path):

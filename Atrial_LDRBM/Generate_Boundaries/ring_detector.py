@@ -1,6 +1,6 @@
 # Atrial_LDRBM/Generate_Boundaries/ring_detector.py
 import os
-from typing import Tuple, List, Any
+from typing import Tuple, List, Any, Optional
 
 import numpy as np
 import vtk
@@ -19,6 +19,8 @@ from vtk_openCARP_methods_ibt.mathematical_operations.vector_operations import g
 from vtk_openCARP_methods_ibt.vtk_methods.thresholding import get_lower_threshold, get_threshold_between
 
 from Atrial_LDRBM.Generate_Boundaries.mesh import Mesh
+from Atrial_LDRBM.Generate_Boundaries.orifice_landmarks import OrificeLandmarks, name_rings_by_landmarks, \
+    LA_RING_NAMES, RA_RING_NAMES
 try:
     from augmentaupgrade.logging_setup import logger
 except ImportError:
@@ -64,7 +66,8 @@ class RingDetector:
     are saved in the provided output directory.
     """
 
-    def __init__(self, surface: vtk.vtkPolyData, apex: tuple, outdir: str):
+    def __init__(self, surface: vtk.vtkPolyData, apex: tuple, outdir: str,
+                 orifice_landmarks: Optional[OrificeLandmarks] = None):
         # Validate the input surface. If it lacks the required 'Ids' array, try to generate it.
         if not self._validate_vtk_data(surface, check_ids=True):
             logger.warning("Input surface missing 'Ids'. Generating IDs...")
@@ -86,6 +89,9 @@ class RingDetector:
             raise FileNotFoundError(f"Parent directory does not exist: {parent_dir}")
         self.outdir = outdir
         os.makedirs(self.outdir, exist_ok=True)
+
+        # Picked orifice centres; when given they name the rings instead of the heuristics
+        self.orifice_landmarks = orifice_landmarks
 
 
     @staticmethod
@@ -264,23 +270,14 @@ class RingDetector:
         Marks the left atrial rings (MV and PVs) by assigning anatomical names, updating
         boundary tags in the b_tag array, and recording centroids.
         """
-        self._require_min_rings(rings, MIN_LA_RINGS, "LA")
-
-        # Identify the Mitral Valve ring by choosing the ring with the most points
-        mv_idx = np.argmax([r.np for r in rings])
-        rings[mv_idx].name = "MV"
-
-        # Cluster non-MV rings into left and right groups.
-        pvs, LPVs, RPVs, min_ap_dist = self._cluster_rings(rings)
-
-        LSPV_id = LPVs.index(pvs[min_ap_dist])
-        self._cutting_plane_to_identify_UAC(LPVs, RPVs, rings, LA_region)
-
-        global_rspv = self._cutting_plane_to_identify_RSPV(LPVs, RPVs, rings)
-        RSPV_id = RPVs.index(global_rspv)
-
-        self._name_pv_subgroup(LPVs, "L", rings, local_seed_idx=LSPV_id)
-        self._name_pv_subgroup(RPVs, "R", rings, local_seed_idx=RSPV_id)
+        la_landmarks = self._landmarks_for(LA_RING_NAMES)
+        if la_landmarks:
+            name_rings_by_landmarks(rings, la_landmarks, "LA")
+            LPVs = self._ring_indices(rings, ("LSPV", "LIPV"))
+            RPVs = self._ring_indices(rings, ("RSPV", "RIPV"))
+            self._cutting_plane_to_identify_UAC(LPVs, RPVs, rings, LA_region)
+        else:
+            self._name_la_rings_by_heuristics(rings, LA_region)
 
         LPV_ids: list[int] = []
         RPV_ids: list[int] = []
@@ -322,6 +319,57 @@ class RingDetector:
         Marks the right atrial rings (TV, SVC, IVC, CS) by assigning anatomical names,
         updating the b_tag array with boundary tags, and recording centroids.
         """
+        ra_landmarks = self._landmarks_for(RA_RING_NAMES)
+        if ra_landmarks:
+            name_rings_by_landmarks(rings, ra_landmarks, "RA")
+        else:
+            self._name_ra_rings_by_heuristics(rings, n_clusters)
+
+        # Boundary tags, per‐ring .vtx, centroids
+        tag_map = {"TV": 6, "SVC": 7, "IVC": 8, "CS": 9}
+        for ring in rings:
+            name = ring.name  # for tiny performance gain
+            if name in tag_map:
+                ids = vtk_to_numpy(ring.vtk_polydata.GetPointData().GetArray("Ids"))
+                b_tag[ids] = tag_map[name]
+                write_to_vtx(os.path.join(self.outdir, f"ids_{name}.vtx"), ids)
+                centroids[name] = ring.center
+
+        write_to_vtx(os.path.join(self.outdir, "ids_RAA.vtx"), adjusted_RAA_id)
+
+        return b_tag, centroids, rings
+
+    def _landmarks_for(self, ring_names: tuple) -> Optional[OrificeLandmarks]:
+        if self.orifice_landmarks is None:
+            return None
+        return self.orifice_landmarks.restricted_to(ring_names)
+
+    @staticmethod
+    def _ring_indices(rings: list[Ring], ring_names: tuple) -> list[int]:
+        return [index for index, ring in enumerate(rings) if ring.name in ring_names]
+
+    def _name_la_rings_by_heuristics(self, rings: list[Ring], LA_region: vtk.vtkPolyData) -> None:
+        """Name MV (largest ring) and PVs (clustered into left/right, then superior/inferior)."""
+        self._require_min_rings(rings, MIN_LA_RINGS, "LA")
+
+        # Identify the Mitral Valve ring by choosing the ring with the most points
+        mv_idx = np.argmax([r.np for r in rings])
+        rings[mv_idx].name = "MV"
+
+        # Cluster non-MV rings into left and right groups.
+        pvs, LPVs, RPVs, min_ap_dist = self._cluster_rings(rings)
+
+        LSPV_id = LPVs.index(pvs[min_ap_dist])
+        self._cutting_plane_to_identify_UAC(LPVs, RPVs, rings, LA_region)
+
+        global_rspv = self._cutting_plane_to_identify_RSPV(LPVs, RPVs, rings)
+        RSPV_id = RPVs.index(global_rspv)
+
+        self._name_pv_subgroup(LPVs, "L", rings, local_seed_idx=LSPV_id)
+        self._name_pv_subgroup(RPVs, "R", rings, local_seed_idx=RSPV_id)
+
+    def _name_ra_rings_by_heuristics(self, rings: list[Ring], n_clusters: int) -> None:
+        """Name TV (of the two largest rings, the one closer to the apex), SVC, IVC and CS by clustering."""
         self._require_min_rings(rings, MIN_RA_RINGS, "RA")
 
         # Identify the TV ring by choosing the closer of the two largest rings
@@ -366,20 +414,6 @@ class RingDetector:
             cs_index = remaining[0]
             rings[cs_index].name = "CS"
 
-        # Boundary tags, per‐ring .vtx, centroids
-        tag_map = {"TV": 6, "SVC": 7, "IVC": 8, "CS": 9}
-        for ring in rings:
-            name = ring.name  # for tiny performance gain
-            if name in tag_map:
-                ids = vtk_to_numpy(ring.vtk_polydata.GetPointData().GetArray("Ids"))
-                b_tag[ids] = tag_map[name]
-                write_to_vtx(os.path.join(self.outdir, f"ids_{name}.vtx"), ids)
-                centroids[name] = ring.center
-
-        write_to_vtx(os.path.join(self.outdir, "ids_RAA.vtx"), adjusted_RAA_id)
-
-        return b_tag, centroids, rings
-
     def _cutting_plane_to_identify_UAC(
             self,
             LPV_indices: list[int],
@@ -393,8 +427,7 @@ class RingDetector:
         rpv_centers = [rings[i].center for i in RPV_indices]
         rpv_mean = np.mean(rpv_centers, axis=0)
 
-        mv_index = np.argmax([r.np for r in rings])
-        mv_mean = rings[mv_index].center
+        mv_mean = next(r for r in rings if r.name == "MV").center
 
         plane = initialize_plane_with_points(mv_mean, rpv_mean, lpv_mean, mv_mean)
 

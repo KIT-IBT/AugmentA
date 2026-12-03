@@ -7,7 +7,7 @@ import traceback
 from glob import glob
 import numpy as np
 import pandas as pd
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 
 import vtk
 from vtk.numpy_interface import dataset_adapter as dsa
@@ -27,6 +27,7 @@ from Atrial_LDRBM.Generate_Boundaries.tag_loader import TagLoader
 from Atrial_LDRBM.Generate_Boundaries.surface_id_generator import SurfaceIdMapper
 from Atrial_LDRBM.Generate_Boundaries.mesh import Mesh
 from Atrial_LDRBM.Generate_Boundaries.ring_detector import RingDetector
+from Atrial_LDRBM.Generate_Boundaries.orifice_landmarks import OrificeLandmarks
 
 try:
     from augmentaupgrade.logging_setup import logger
@@ -59,8 +60,11 @@ class AtrialBoundaryGenerator:
                  ra_apex: int = None,
                  la_base: int = None,
                  ra_base: int = None,
-                 debug: bool = True):
+                 debug: bool = True,
+                 orifice_landmarks: Optional[OrificeLandmarks] = None):
         self.mesh_path = mesh_path
+        # Picked orifice centres; when set they name the rings instead of the heuristics
+        self.orifice_landmarks = orifice_landmarks
         self.la_apex = la_apex
         self.ra_apex = ra_apex
         self.la_base = la_base
@@ -365,7 +369,8 @@ class AtrialBoundaryGenerator:
                 la_ring_detector = RingDetector(
                     la_isolated_region_polydata,
                     apex_coord_for_detector,
-                    output_dir
+                    output_dir,
+                    self.orifice_landmarks
                 )
 
                 rings_la = la_ring_detector.detect_rings(debug=self.debug)
@@ -570,7 +575,8 @@ class AtrialBoundaryGenerator:
                 detector_RA = RingDetector(
                     ra_isolated_region_polydata,
                     apex_coord_for_detector,
-                    output_dir
+                    output_dir,
+                    self.orifice_landmarks
                 )
 
                 rings_ra = detector_RA.detect_rings(debug=self.debug)
@@ -964,7 +970,7 @@ class AtrialBoundaryGenerator:
                 adj_id_on_ra_region)
 
         detector = RingDetector(ra_isolated_region_for_top_epi_endo, apex_coord_for_detector_on_ra_region,
-                                output_dir)
+                                output_dir, self.orifice_landmarks)
         detected_ra_ring_objects = detector.detect_rings(debug=self.debug)
 
         if adj_id_on_ra_region < 0:

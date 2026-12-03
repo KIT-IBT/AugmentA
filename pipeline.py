@@ -48,8 +48,9 @@ from vtkmodules.vtkCommonDataModel import vtkUnstructuredGrid
 
 from standalones.function import cut_into_two_parts
 from standalones.open_orifices_with_curvature import open_orifices_with_curvature
-from standalones.open_orifices_manually import open_orifices_manually
-from standalones.open_biatrial_orifices import open_biatrial_orifices, ATRIA, APPENDAGE_OF_ATRIUM
+from standalones.open_orifices_manually import open_orifices_manually, _load_orifice_coordinates
+from standalones.open_biatrial_orifices import open_biatrial_orifices, merge_part_orifice_files, ATRIA, \
+    APPENDAGE_OF_ATRIUM, PART_ORIFICE_FILE_SUFFIX
 from standalones.prealign_meshes import prealign_meshes
 from standalones.getmarks import get_landmarks
 from standalones.create_SSM_instance import create_SSM_instance
@@ -65,6 +66,7 @@ from vtk_openCARP_methods_ibt.vtk_methods.normal_orientation import are_normals_
 from vtk_openCARP_methods_ibt.vtk_methods.reader import smart_reader
 
 from Atrial_LDRBM.Generate_Boundaries.atrial_boundary_generator import AtrialBoundaryGenerator
+from Atrial_LDRBM.Generate_Boundaries.orifice_landmarks import OrificeLandmarks
 from Atrial_LDRBM.Generate_Boundaries.workflow_paths import WorkflowPaths
 
 try:
@@ -360,6 +362,32 @@ def _open_orifices(args, paths: WorkflowPaths,
     return open_single_atrium(str(paths.initial_mesh), args.atrium)
 
 
+def _orifice_landmarks_after_opening(args, paths: WorkflowPaths) -> Optional[OrificeLandmarks]:
+    """
+    Orifice centres used for manual opening, to name the rings later. Only the manual opener has them:
+    from the orifice file, or picked in this run (saved as '<input mesh>_orifices.csv').
+    """
+    if _select_orifice_opener(args) is not open_orifices_manually:
+        return None
+
+    orifice_file = getattr(args, 'orifice_file', None)
+    if not orifice_file:
+        orifice_file = str(paths.initial_mesh.with_name(paths.initial_mesh.stem + PART_ORIFICE_FILE_SUFFIX))
+        if args.atrium == "LA_RA":
+            merge_part_orifice_files(str(paths.initial_mesh), orifice_file)
+
+    centres = _load_orifice_coordinates(orifice_file)
+    if not centres:
+        logger.warning("No orifice coordinates available; rings are named by size and clustering heuristics.")
+        return None
+
+    logger.info(f"Rings will be named by the orifice coordinates in: {orifice_file}")
+    return OrificeLandmarks.from_orifice_names(
+        centres,
+        vein_cutting_radius=getattr(args, 'min_cutting_radius', DEFAULT_MIN_CUTTING_RADIUS),
+        valve_cutting_radius=getattr(args, 'max_cutting_radius', DEFAULT_MAX_CUTTING_RADIUS))
+
+
 def _apex_coordinates_before_opening(args, paths: WorkflowPaths) -> Tuple[Dict[str, Tuple[float, float, float]],
                                                                           Dict[str, Tuple[float, float, float]]]:
     """
@@ -440,6 +468,8 @@ def _prepare_surface(paths: WorkflowPaths, generator: AtrialBoundaryGenerator, a
 
         if cut_path is None or not Path(cut_path).exists():
             raise FileNotFoundError(f"Orifice opening failed: Invalid cut_path '{cut_path}'")
+
+        generator.orifice_landmarks = _orifice_landmarks_after_opening(args, paths)
 
         paths._update_stage('cut', base_path=str(Path(cut_path).with_suffix('')))
         logger.info(f"Mesh after orifice cutting: {cut_path}")
