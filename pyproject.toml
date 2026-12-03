@@ -1,6 +1,6 @@
 [project]
 name = "augmenta"
-version = "v1.0"
+version = "v4.0"
 description = "Patient-specific Augmented Atrial model Generation Tool"
 authors = [{ name = "lourdes.diaz", email = "lourdes.diaz@kit.edu" },
     { name = "Pascal Maierhofer", email = "pascal.maierhofer@kit.edu" }]
