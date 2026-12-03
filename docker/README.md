@@ -1,9 +1,7 @@
 # Docker container project for using [AugmentA](https://github.com/KIT-IBT/AugmentA)
 
-For ARM this project only works with emulating AMD in the docker container (described below).
-Dockerfile-x64 is currently the only working dockerfile.
-If you have fun fixing the implementation for ARM MAC OS/AARCH  in the container go for it :) .
-Work currently in progress
+The VNC image (Dockerfile-x64) runs on ARM only with amd64 emulation (described below).
+For runs without user input, use the headless images; `Dockerfile-headless-arm64` runs natively on ARM.
 
 <h1 style="text-align: center; color: red; font-size: 20px;">Docker on MAC ARM PCs only works with MAC OS 14.6.1 or higher</h1>
 
