@@ -78,7 +78,13 @@ def parser():
 
 
 def resample_surf_mesh(meshname, target_mesh_resolution=0.4, find_apex_with_curv=0, scale=1, size=30, apex_id=-1,
-                       atrium='LA'):
+                       atrium='LA', ra_apex_id=-1):
+    """
+    Resample a surface mesh to the target resolution and map the appendage apexes onto the resampled mesh.
+
+    apex_id is the LAA apex for 'LA' and 'LA_RA' and the RAA apex for 'RA'; ra_apex_id is the RAA apex for 'LA_RA'.
+    An apex ID of -1 means the apex is picked interactively.
+    """
     import random
     import numpy as np
     random.seed(42)
@@ -103,6 +109,7 @@ def resample_surf_mesh(meshname, target_mesh_resolution=0.4, find_apex_with_curv
 
     if apex_id > -1:
         apex = m.vertex_matrix()[apex_id, :]
+    ra_apex = m.vertex_matrix()[ra_apex_id, :] if ra_apex_id > -1 else None
 
     self_intersecting_faces = m.selected_face_number()
 
@@ -211,7 +218,7 @@ def resample_surf_mesh(meshname, target_mesh_resolution=0.4, find_apex_with_curv
     if atrium == 'LA_RA':
         atrium = 'RA'
 
-        apex = pick_point(meshin, "RA appendage apex")
+        apex = ra_apex if ra_apex is not None else pick_point(meshin, "RA appendage apex")
         logger.info(f"Apex coordinates: {apex}")
 
 

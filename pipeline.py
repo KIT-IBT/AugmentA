@@ -881,10 +881,13 @@ def _resample_mesh_if_needed(args: Any, paths: WorkflowPaths):
 
     laa_id, raa_id = _load_apex_ids(str(paths.active_mesh_base))
     apex_id_to_pass = -1
-    if args.atrium == "LA" and laa_id is not None:
+    ra_apex_id_to_pass = -1
+    if args.atrium in ("LA", "LA_RA") and laa_id is not None:
         apex_id_to_pass = laa_id
     elif args.atrium == "RA" and raa_id is not None:
         apex_id_to_pass = raa_id
+    if args.atrium == "LA_RA" and raa_id is not None:
+        ra_apex_id_to_pass = raa_id
 
     # This is a safeguard. In your test, this condition should not be met.
     if apex_id_to_pass == -1 and not args.find_appendage:
@@ -905,7 +908,8 @@ def _resample_mesh_if_needed(args: Any, paths: WorkflowPaths):
                            scale=args.scale,
                            apex_id=apex_id_to_pass,
                            # Use the loaded apex id instead of -1 if apex_file enabled(-1 means pick them by hand)
-                           atrium=args.atrium)
+                           atrium=args.atrium,
+                           ra_apex_id=ra_apex_id_to_pass)
     except Exception as e:
         raise RuntimeError(f"Mesh resampling failed for '{paths.active_mesh_base}': {e}")
 
@@ -984,6 +988,7 @@ def _execute_labeling_and_fiber_generation(args: Any, paths: WorkflowPaths, gene
             args.atrium = "RA"
             ra_main.run(
                 ["--mesh", str(paths.active_mesh_base),
+                 "--add_bridges", str(args.add_bridges),
                  "--np", str(n_cpu),
                  "--normals_outside", str(args.normals_outside),
                  "--ofmt", args.ofmt,
@@ -1127,6 +1132,7 @@ def _execute_labeling_and_fiber_generation(args: Any, paths: WorkflowPaths, gene
 
                 ra_main.run(
                     ["--mesh", str(paths.active_mesh_base),
+                     "--add_bridges", str(args.add_bridges),
                      "--np", str(n_cpu),
                      "--normals_outside", "0",
                      "--mesh_type", "vol",
@@ -1137,6 +1143,7 @@ def _execute_labeling_and_fiber_generation(args: Any, paths: WorkflowPaths, gene
             else:  # RA, not closed_surface
                 ra_main.run(
                     ["--mesh", str(paths.active_mesh_base),
+                     "--add_bridges", str(args.add_bridges),
                      "--np", str(n_cpu),
                      "--normals_outside", str(args.normals_outside),
                      "--ofmt", args.ofmt,
