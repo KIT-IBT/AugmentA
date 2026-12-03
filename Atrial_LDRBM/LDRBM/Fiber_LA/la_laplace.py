@@ -30,7 +30,7 @@ from vtk_openCARP_methods_ibt.vtk_methods.exporting import vtk_xml_unstructured_
 
 EXAMPLE_DIR = os.path.dirname(os.path.realpath(__file__))
 
-from carputils.carpio import igb
+from Atrial_LDRBM.LDRBM.laplace_solution import read_laplace_solution
 from carputils import tools
 from Atrial_LDRBM.LDRBM.Fiber_LA.la_calculate_gradient import la_calculate_gradient
 from vtk.numpy_interface import dataset_adapter as dsa
@@ -126,7 +126,7 @@ def la_laplace(args, job, model):
     if args.mesh_type == 'vol':
         name_list = ['phi', 'r', 'r2', 'v', 'ab']
     for var in name_list:
-        data = igb.IGBFile(job.ID + "/Lp_" + str(var) + "/phie.igb").data()
+        data = read_laplace_solution(job.ID + "/Lp_" + str(var), model.GetNumberOfPoints())
         # add the vtk array to model
         meshNew.PointData.append(data, "phie_" + str(var))
 
@@ -179,7 +179,7 @@ def laplace_0_1(args, job, model, name1, name2, outname):
     job.carp(cmd)
 
     meshNew = dsa.WrapDataObject(model)
-    data = igb.IGBFile(job.ID + "/Lp_ab/phie.igb").data()
+    data = read_laplace_solution(job.ID + "/Lp_ab", model.GetNumberOfPoints())
     meshNew.PointData.append(data, outname)
 
     if args.debug == 1:

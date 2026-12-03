@@ -27,7 +27,7 @@ under the License.
 import os
 
 from carputils import tools
-from carputils.carpio import igb
+from Atrial_LDRBM.LDRBM.laplace_solution import read_laplace_solution
 from vtk.numpy_interface import dataset_adapter as dsa
 
 from Atrial_LDRBM.LDRBM.Fiber_RA.ra_calculate_gradient import ra_calculate_gradient
@@ -153,7 +153,7 @@ def ra_laplace(args, job, model):
     if args.mesh_type == 'vol':
         name_list = ['phi', 'r', 'v', 'v2', 'ab', 'w']
     for var in name_list:
-        data = igb.IGBFile(job.ID + "/Lp_" + str(var) + "/phie.igb").data()
+        data = read_laplace_solution(job.ID + "/Lp_" + str(var), model.GetNumberOfPoints())
         # add the vtk array to model
         meshNew.PointData.append(data, "phie_" + str(var))
 
