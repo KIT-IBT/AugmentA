@@ -76,10 +76,6 @@ def parser():
                         default='vtu',
                         choices=['vtu', 'vtk'],
                         help='Output mesh format')
-    parser.add_argument('--normals_outside',
-                        type=int,
-                        default=0,
-                        help='set to 1 if surface normals are pointing outside')  # expects normals to be pointing inside
     parser.add_argument('--add_bridges',
                         type=int,
                         default=1,
