@@ -84,6 +84,8 @@ RAA_APEX_ID_FOR_SSM = 21685
 DEFAULT_MIN_CUTTING_RADIUS = 7.5
 DEFAULT_MAX_CUTTING_RADIUS = 17.5
 APEX_COORDINATE_COLUMNS = ['atrium', 'x', 'y', 'z']
+OBJ_EXTENSION = '.obj'
+OBJ_SOURCE_EXTENSIONS = ('.vtk', '.ply')
 
 # Configuration for test data capture behavior
 OVERWRITE_TEST_DATA = True  # Set to False to prevent overwriting existing test data files
@@ -254,43 +256,38 @@ def _save_orifice_coordinates_to_csv(csv_path: str, orifice_coords: dict) -> Non
 
 def _ensure_obj_available(base_path_no_ext: str, original_extension: str = ".vtk") -> str:
     """
-    Ensures a .obj file exists for the given base path. Converts from .vtk or .ply if .obj is missing.
-    :param base_path_no_ext: Base path without extension (e.g., '/path/to/mesh')
-    :param original_extension: Original mesh extension to look for if .obj is not present (default: ".vtk")
-    :return: Path to the .obj file (e.g., '/path/to/mesh.obj')
+    Ensure an up-to-date .obj file exists for the given base path (without extension) and return its path.
+
+    An existing .obj is reused only if no source mesh (original extension, .vtk or .ply) is newer; otherwise it is
+    converted from the newest source, so a rerun in the same directory never picks up a mesh of an earlier run.
     """
-    base_path = Path(base_path_no_ext)
-    obj_path = base_path.with_suffix(".obj")
-
-    # Return if OBJ already exists
-    if obj_path.exists():
+    obj_path = Path(f"{base_path_no_ext}{OBJ_EXTENSION}")
+    source_paths = _existing_mesh_sources(base_path_no_ext, original_extension, obj_path)
+    if obj_path.exists() and not _any_newer(source_paths, obj_path):
         return str(obj_path)
+    if not source_paths:
+        raise FileNotFoundError(f"Cannot ensure OBJ file: {obj_path}. No source mesh found for base "
+                                f"'{base_path_no_ext}'.")
 
-    # Define source candidates in priority order
-    source_candidates = [
-        base_path.with_suffix(original_extension),
-        base_path.with_suffix(".vtk"),
-        base_path.with_suffix(".ply")
-    ]
+    newest_source = max(source_paths, key=lambda source_path: source_path.stat().st_mtime_ns)
+    logger.info(f"Converting {newest_source} to {obj_path}")
+    try:
+        pv.save_meshio(str(obj_path), pv.read(str(newest_source)), file_format="obj")
+    except Exception as e:
+        raise RuntimeError(f"Failed to convert {newest_source} to OBJ: {e}") from e
+    return str(obj_path)
 
-    # Find first existing source file (excluding obj_path itself)
-    for source_path in source_candidates:
-        if source_path.exists() and source_path != obj_path:
-            logger.info(f"Converting {source_path} to {obj_path}")
-            try:
-                pv_mesh = pv.read(str(source_path))
-                pv.save_meshio(str(obj_path), pv_mesh, file_format="obj")
-                return str(obj_path)
-            except Exception as e:
-                raise RuntimeError(f"Failed to convert {source_path} to OBJ: {e}") from e
 
-    # No suitable source found
-    available_files = [p for p in source_candidates if p.exists()]
-    raise FileNotFoundError(
-        f"Cannot ensure OBJ file: {obj_path}. "
-        f"No suitable source found for base '{base_path_no_ext}'. "
-        f"Available files: {available_files if available_files else 'None'}"
-    )
+def _existing_mesh_sources(base_path_no_ext: str, original_extension: str, obj_path: Path) -> list:
+    # Concatenate instead of Path.with_suffix, which would cut dotted names like '943.img_aligned'.
+    candidates = {Path(f"{base_path_no_ext}{extension}")
+                  for extension in (original_extension, *OBJ_SOURCE_EXTENSIONS)}
+    return [path for path in candidates if path.is_file() and path != obj_path]
+
+
+def _any_newer(paths: list, reference_path: Path) -> bool:
+    reference_time = reference_path.stat().st_mtime_ns
+    return any(path.stat().st_mtime_ns > reference_time for path in paths)
 
 
 def _setup(args) -> Tuple[WorkflowPaths, AtrialBoundaryGenerator]:
