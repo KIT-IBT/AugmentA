@@ -24,7 +24,6 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.  
 """
-import csv
 import os
 import pickle
 import subprocess
@@ -35,6 +34,7 @@ import vtk
 from vtk.numpy_interface import dataset_adapter as dsa
 
 import Atrial_LDRBM.LDRBM.Fiber_RA.Methods_RA as Method
+from Atrial_LDRBM.LDRBM.Fiber_RA.bilayer_layers import check_bilayer_layers, load_element_tags
 from Atrial_LDRBM.LDRBM.Fiber_RA.bridge_joining import BridgeBoolean, run_limited_boolean, check_epi_faces_inward, \
     check_joined_bridge, JOIN_LIKELY_CAUSE, TUBE_LIKELY_CAUSE
 from Atrial_LDRBM.LDRBM.Fiber_LA.Methods_LA import generate_spline_points
@@ -59,11 +59,7 @@ REMESHING_ITERATIONS = 5
 
 def add_free_bridge(args, la_epi, ra_epi, CS_p, df, job):
     ########################################
-    with open(os.path.join(EXAMPLE_DIR, '../../element_tag.csv')) as f:
-        tag_dict = {}
-        reader = csv.DictReader(f)
-        for row in reader:
-            tag_dict[row['name']] = row['tag']
+    tag_dict = load_element_tags()
 
     cfg = get_config().bridges
     bridge_radius = cfg.bridge_radius * args.scale
@@ -381,16 +377,11 @@ def add_free_bridge(args, la_epi, ra_epi, CS_p, df, job):
     vtk_xml_unstructured_grid_writer(job.ID + "/result_RA/append_bridges_2.vtu", bridges)  # Has elementTag!
 
     reader = vtk.vtkXMLUnstructuredGridReader()
-    reader.SetFileName(job.ID + "/result_RA/LA_RA_epi_with_holes.vtu")
-    reader.Update()
-    epi_new = reader.GetOutput()
-
-    reader = vtk.vtkXMLUnstructuredGridReader()
     reader.SetFileName(job.ID + "/result_RA/append_bridges_2.vtu")
     reader.Update()
     bridges = reader.GetOutput()
 
-    epi = vtk_append([epi_new, bridges])
+    epi = vtk_append([la_ra_epi, bridges])
 
     vtk_xml_unstructured_grid_writer(job.ID + "/result_RA/LA_RA_with_bundles.vtu", epi)
     epi = Method.generate_sheet_dir(args, epi, job)
@@ -404,13 +395,7 @@ def add_free_bridge(args, la_epi, ra_epi, CS_p, df, job):
         reader.Update()
         ra_endo = reader.GetOutput()
 
-        reader = vtk.vtkXMLUnstructuredGridReader()
-        # reader.SetFileName(job.ID+"/result_LA/LA_endo_with_fiber.vtu") # Has elemTag! :)
-        reader.SetFileName(job.ID + "/result_RA/LA_endo_with_holes.vtu")  # Has elemTag! :)
-        reader.Update()
-        la_endo = reader.GetOutput()
-
-        bilayer_endo = vtk_append([la_endo, ra_endo])
+        bilayer_endo = vtk_append([la_endo_final, ra_endo])
 
         vtk_xml_unstructured_grid_writer(
             job.ID + "/result_RA/append_LA_endo_RA_endo.vtu", bilayer_endo)
@@ -418,7 +403,8 @@ def add_free_bridge(args, la_epi, ra_epi, CS_p, df, job):
         endo = Method.move_surf_along_normals(bilayer_endo, cfg.bilayer_normal_offset * args.scale, 1)  # # Warning: set -1 if pts normals are pointing outside
 
         vtk_xml_unstructured_grid_writer(job.ID + "/result_RA/la_ra_endo.vtu", endo)  # Has elemTag! :,
-        bilayer = Method.generate_bilayer(args, job, endo, epi, cfg.bilayer_max_dist * args.scale)  # Does not have elemTag :(!
+        bilayer = Method.generate_bilayer(args, job, endo, epi, cfg.bilayer_max_dist * args.scale)
+        check_bilayer_layers(bilayer, tag_dict)
 
         Method.write_bilayer(bilayer, args, job)
 
