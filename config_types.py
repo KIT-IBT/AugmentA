@@ -89,6 +89,8 @@ class BridgeConfig:
     bilayer_normal_offset: float = 0.1     # bilayer surface normal offset (before scaling)
     remesh_target_length: float = 0.4      # remeshing target edge length (before scaling)
     bilayer_max_dist: float = 0.12         # max distance for bilayer generation (before scaling)
+    boolean_memory_limit_gb: float = 2.0   # address-space limit of each bridge boolean child process (Linux only)
+    boolean_timeout_s: float = 60.0        # time limit of each bridge boolean child process
 
 #Top-level
 
