@@ -1,0 +1,9 @@
+# openCARP's default elliptic solver (CG + hypre BoomerAMG), pinned for AugmentA's Laplace solves.
+# carputils' petsc flavor (GAMG) diverges on some atrial meshes depending on the MPI rank count; this
+# converged at every rank count tested. Kept in the repo so it does not change with the carputils version.
+-ksp_type cg
+-pc_type hypre
+-pc_hypre_type boomeramg
+-pc_hypre_boomeramg_max_iter 1
+-pc_hypre_boomeramg_strong_threshold 0.0
+-options_left
