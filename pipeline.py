@@ -58,11 +58,11 @@ from standalones.resample_surf_mesh import resample_surf_mesh
 
 from Atrial_LDRBM.LDRBM.Fiber_LA import la_main
 from Atrial_LDRBM.LDRBM.Fiber_RA import ra_main
+from Atrial_LDRBM.LDRBM.normal_orientation import has_same_winding, orient_normals_inward
 
 from vtk_openCARP_methods_ibt.AugmentA_methods.point_selection import pick_point, pick_point_with_preselection
 from vtk_openCARP_methods_ibt.vtk_methods.filters import apply_vtk_geom_filter, vtk_append
 from vtk_openCARP_methods_ibt.vtk_methods.mapper import mapp_ids_for_folder
-from vtk_openCARP_methods_ibt.vtk_methods.normal_orientation import are_normals_outside
 from vtk_openCARP_methods_ibt.vtk_methods.reader import smart_reader
 
 from Atrial_LDRBM.Generate_Boundaries.atrial_boundary_generator import AtrialBoundaryGenerator
@@ -300,8 +300,8 @@ def _setup(args) -> Tuple[WorkflowPaths, AtrialBoundaryGenerator]:
     args.SSM_basename = os.path.abspath(args.SSM_basename)
 
     mesh = convert_mesh_to_polydata(args, paths)
-    if args.normals_outside < 0:
-        args.normals_outside = int(are_normals_outside(mesh))
+    if not args.closed_surface:
+        _orient_input_inward(mesh, paths.initial_mesh)
 
     generator = AtrialBoundaryGenerator(
         mesh_path=str(paths.initial_mesh),
@@ -312,6 +312,15 @@ def _setup(args) -> Tuple[WorkflowPaths, AtrialBoundaryGenerator]:
         debug=bool(args.debug)
     )
     return paths, generator
+
+
+def _orient_input_inward(mesh, mesh_path: Path) -> None:
+    """Overwrite the input mesh with inward normals in every part; untouched if they already point inward."""
+    oriented_mesh = orient_normals_inward(mesh)
+    if has_same_winding(oriented_mesh, mesh):
+        return
+    logger.info(f"Orienting normals of {mesh_path} inward")
+    oriented_mesh.save(str(mesh_path))
 
 
 def convert_mesh_to_polydata(args, paths: WorkflowPaths) -> Any:
@@ -827,7 +836,6 @@ def _run_final_labeling_and_fibers_for_ssm(args: Any, paths: WorkflowPaths, gene
         fiber_main.run([
             "--mesh", str(mesh_base),
             "--np", str(n_cpu),
-            "--normals_outside", str(args.normals_outside),
             "--ofmt", args.ofmt,
             "--debug", str(args.debug),
             "--overwrite-behaviour", "append"
@@ -1007,7 +1015,6 @@ def _execute_labeling_and_fiber_generation(args: Any, paths: WorkflowPaths, gene
             la_main.run(
                 ["--mesh", str(paths.active_mesh_base),
                  "--np", str(n_cpu),
-                 "--normals_outside", str(args.normals_outside),
                  "--ofmt", args.ofmt,
                  "--debug", str(args.debug),
                  "--overwrite-behaviour",
@@ -1020,7 +1027,6 @@ def _execute_labeling_and_fiber_generation(args: Any, paths: WorkflowPaths, gene
                 ["--mesh", str(paths.active_mesh_base),
                  "--add_bridges", str(args.add_bridges),
                  "--np", str(n_cpu),
-                 "--normals_outside", str(args.normals_outside),
                  "--ofmt", args.ofmt,
                  "--debug", str(args.debug),
                  "--overwrite-behaviour",
@@ -1092,7 +1098,6 @@ def _execute_labeling_and_fiber_generation(args: Any, paths: WorkflowPaths, gene
                 la_main.run(
                     ["--mesh", str(paths.active_mesh_base),
                      "--np", str(n_cpu),
-                     "--normals_outside", str(0),
                      "--mesh_type", "vol",
                      "--ofmt", args.ofmt,
                      "--debug", str(args.debug),
@@ -1104,7 +1109,6 @@ def _execute_labeling_and_fiber_generation(args: Any, paths: WorkflowPaths, gene
                 la_main.run(
                     ["--mesh", str(paths.active_mesh_base),
                      "--np", str(n_cpu),
-                     "--normals_outside", str(args.normals_outside),
                      "--ofmt", args.ofmt,
                      "--debug", str(args.debug),
                      "--overwrite-behaviour",
@@ -1164,7 +1168,6 @@ def _execute_labeling_and_fiber_generation(args: Any, paths: WorkflowPaths, gene
                     ["--mesh", str(paths.active_mesh_base),
                      "--add_bridges", str(args.add_bridges),
                      "--np", str(n_cpu),
-                     "--normals_outside", "0",
                      "--mesh_type", "vol",
                      "--ofmt", args.ofmt,
                      "--debug", str(args.debug),
@@ -1175,7 +1178,6 @@ def _execute_labeling_and_fiber_generation(args: Any, paths: WorkflowPaths, gene
                     ["--mesh", str(paths.active_mesh_base),
                      "--add_bridges", str(args.add_bridges),
                      "--np", str(n_cpu),
-                     "--normals_outside", str(args.normals_outside),
                      "--ofmt", args.ofmt,
                      "--debug", str(args.debug),
                      "--overwrite-behaviour", "append"]

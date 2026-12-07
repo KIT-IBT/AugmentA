@@ -29,11 +29,11 @@ import warnings
 import gc
 import traceback
 import numpy as np
-import vtk
 from carputils import tools
 
 from Atrial_LDRBM.LDRBM.Fiber_LA.la_generate_fiber import la_generate_fiber
 from Atrial_LDRBM.LDRBM.Fiber_LA.la_laplace import la_laplace
+from Atrial_LDRBM.LDRBM.normal_orientation import orient_normals_inward
 from vtk_openCARP_methods_ibt.openCARP.exporting import write_to_pts, write_to_elem, write_to_lon
 from vtk_openCARP_methods_ibt.vtk_methods.converters import vtk_to_numpy
 from vtk_openCARP_methods_ibt.vtk_methods.reader import smart_reader
@@ -42,6 +42,10 @@ try:
     from augmentaupgrade.logging_setup import logger, set_log_file
 except ImportError:
     from logging_setup import logger, set_log_file
+
+BILAYER_MESH_TYPE = 'bilayer'
+VOLUMETRIC_MESH_TYPE = 'vol'
+
 
 def parser():
     # Generate the standard command line parser
@@ -56,9 +60,9 @@ def parser():
                         default="vtk",
                         help='input mesh format')
     parser.add_argument('--mesh_type',
-                        default='bilayer',
-                        choices=['vol',
-                                 'bilayer'],
+                        default=BILAYER_MESH_TYPE,
+                        choices=[VOLUMETRIC_MESH_TYPE,
+                                 BILAYER_MESH_TYPE],
                         help='Mesh type')
     parser.add_argument('--debug',
                         type=int,
@@ -72,10 +76,6 @@ def parser():
                         default='vtu',
                         choices=['vtu', 'vtk'],
                         help='Output mesh format')
-    parser.add_argument('--normals_outside',
-                        type=int,
-                        default=1,
-                        help='set to 1 if surface normals are pointing outside')
 
     return parser
 
@@ -139,17 +139,9 @@ def init_mesh_and_fibers(args, atrium):
     mesh = args.mesh + f'_surf/{atrium}'
     atrial_mesh = smart_reader(mesh + '.vtk')
 
-    if args.normals_outside:
-        reverse = vtk.vtkReverseSense()
-        reverse.ReverseCellsOn()
-        reverse.ReverseNormalsOn()
-        reverse.SetInputData(atrial_mesh)
-        reverse.Update()
-
-        atrial_mesh = reverse.GetOutput()
-        reverse.SetInputData(None)
-        reverse = None
-        gc.collect()
+    # Volumetric meshes carry their endo/epi surfaces as vertex lists, so only bilayer surfaces have a winding to fix.
+    if args.mesh_type == BILAYER_MESH_TYPE:
+        atrial_mesh = orient_normals_inward(atrial_mesh)
 
     pts = vtk_to_numpy(atrial_mesh.GetPoints().GetData())
     write_to_pts(mesh + '.pts', pts)
