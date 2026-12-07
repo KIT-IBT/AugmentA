@@ -26,8 +26,8 @@ under the License.
 """
 import os
 
-from carputils import tools
 from Atrial_LDRBM.LDRBM.laplace_solution import read_laplace_solution
+from Atrial_LDRBM.LDRBM.laplace_solve import solve_laplace
 from vtk.numpy_interface import dataset_adapter as dsa
 
 from Atrial_LDRBM.LDRBM.Fiber_RA.ra_calculate_gradient import ra_calculate_gradient
@@ -38,111 +38,28 @@ try:
 except ImportError:
     from logging_setup import logger
 
-EXAMPLE_DIR = os.path.dirname(os.path.realpath(__file__))
+PARFILE_DIR = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'Parfiles')
+
+
+def _solve_ra_laplace(args, job, par_name, solution_name, boundary_names):
+    solve_laplace(job, os.path.join(PARFILE_DIR, f'{par_name}.par'), f'{args.mesh}_surf', 'RA', solution_name,
+                  boundary_names)
 
 
 def ra_laplace(args, job, model):
-    meshdir = args.mesh + '_surf/RA'
-    surfdir = f'{args.mesh}_surf/'
-    parfdir = os.path.join(EXAMPLE_DIR, 'Parfiles')
+    if args.mesh_type == 'vol':
+        _solve_ra_laplace(args, job, 'ra_lps_phi', 'Lp_phi', ['ENDO', 'EPI'])
+
+    _solve_ra_laplace(args, job, 'ra_lps_ab', 'Lp_ab', ['SVC', 'IVC', 'TV_S', 'TV_F', 'RAA'])
+    _solve_ra_laplace(args, job, 'ra_lps_v', 'Lp_v', ['SVC', 'RAA', 'IVC'])
+    _solve_ra_laplace(args, job, 'ra_lps_phi', 'Lp_v2', ['IVC', 'RAA'])
 
     if args.mesh_type == 'vol':
-        ####################################
-        # Solver for the phi laplace soluton
-        ####################################
-        cmd = tools.carp_cmd(parfdir + '/ra_lps_phi.par')
-        simid = job.ID + '/Lp_phi'
-        cmd += ['-simID', simid,
-                '-meshname', meshdir,
-                '-stim[0].elec.vtx_file', surfdir + 'ids_ENDO',
-                '-stim[1].elec.vtx_file', surfdir + 'ids_EPI']
-
-        # Run simulation
-        job.carp(cmd)
-
-    #####################################
-    # Solver for the ab laplace soluton
-    #####################################
-    cmd = tools.carp_cmd(parfdir + '/ra_lps_ab.par')
-    simid = job.ID + '/Lp_ab'
-    cmd += ['-simID', simid,
-            '-meshname', meshdir,
-            '-stim[0].elec.vtx_file', surfdir + 'ids_SVC',
-            '-stim[1].elec.vtx_file', surfdir + 'ids_IVC',
-            '-stim[2].elec.vtx_file', surfdir + 'ids_TV_S',
-            '-stim[3].elec.vtx_file', surfdir + 'ids_TV_F',
-            '-stim[4].elec.vtx_file', surfdir + 'ids_RAA']
-
-    # Run simulation
-    job.carp(cmd)
-
-    #####################################
-    # Solver for the v laplace soluton
-    #####################################
-    cmd = tools.carp_cmd(parfdir + '/ra_lps_v.par')
-    simid = job.ID + '/Lp_v'
-    cmd += ['-simID', simid,
-            '-meshname', meshdir,
-            '-stim[0].elec.vtx_file', surfdir + 'ids_SVC',
-            '-stim[1].elec.vtx_file', surfdir + 'ids_RAA',
-            '-stim[2].elec.vtx_file', surfdir + 'ids_IVC']
-
-    # Run simulation
-    job.carp(cmd)
-
-    #####################################
-    # Solver for the v2 laplace soluton
-    #####################################
-    cmd = tools.carp_cmd(parfdir + '/ra_lps_phi.par')
-    simid = job.ID + '/Lp_v2'
-    cmd += ['-simID', simid,
-            '-meshname', meshdir,
-            '-stim[0].elec.vtx_file', surfdir + 'ids_IVC',
-            '-stim[1].elec.vtx_file', surfdir + 'ids_RAA']
-
-    # Run simulation
-    job.carp(cmd)
-
-    if args.mesh_type == 'vol':
-        #####################################
-        # Solver for the r laplace soluton
-        #####################################
-        cmd = tools.carp_cmd(parfdir + '/ra_lps_r_vol.par')
-        simid = job.ID + '/Lp_r'
-        cmd += ['-simID', simid,
-                '-meshname', meshdir,
-                '-stim[0].elec.vtx_file', surfdir + 'ids_TOP_ENDO',
-                '-stim[1].elec.vtx_file', surfdir + 'ids_TOP_EPI',
-                '-stim[2].elec.vtx_file', surfdir + 'ids_TV_F',
-                '-stim[3].elec.vtx_file', surfdir + 'ids_TV_S']
-
-        # Run simulation
-        job.carp(cmd)
-
+        _solve_ra_laplace(args, job, 'ra_lps_r_vol', 'Lp_r', ['TOP_ENDO', 'TOP_EPI', 'TV_F', 'TV_S'])
     else:
-        cmd = tools.carp_cmd(parfdir + '/ra_lps_r.par')
-        simid = job.ID + '/Lp_r'
-        cmd += ['-simID', simid,
-                '-meshname', meshdir,
-                '-stim[0].elec.vtx_file', surfdir + 'ids_TOP_ENDO',
-                '-stim[1].elec.vtx_file', surfdir + 'ids_TV_F',
-                '-stim[2].elec.vtx_file', surfdir + 'ids_TV_S']
+        _solve_ra_laplace(args, job, 'ra_lps_r', 'Lp_r', ['TOP_ENDO', 'TV_F', 'TV_S'])
 
-        # Run simulation
-        job.carp(cmd)
-
-    #####################################
-    # Solver for the w laplace soluton
-    #####################################
-    cmd = tools.carp_cmd(parfdir + '/ra_lps_w.par')
-    simid = job.ID + '/Lp_w'
-    cmd += ['-simID', simid,
-            '-meshname', meshdir,
-            '-stim[0].elec.vtx_file', surfdir + 'ids_TV_S',
-            '-stim[1].elec.vtx_file', surfdir + 'ids_TV_F']
-
-    # Run simulation
-    job.carp(cmd)
+    _solve_ra_laplace(args, job, 'ra_lps_w', 'Lp_w', ['TV_S', 'TV_F'])
 
     """
     generate .vtu files that contain the result of laplace solution as point/cell data
