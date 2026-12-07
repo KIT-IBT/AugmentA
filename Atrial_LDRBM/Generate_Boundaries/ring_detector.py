@@ -3,6 +3,7 @@ import os
 from typing import Tuple, List, Any, Optional
 
 import numpy as np
+import pyvista as pv
 import vtk
 from vtk.numpy_interface import dataset_adapter as dsa
 from scipy.spatial import cKDTree
@@ -732,8 +733,7 @@ class RingDetector:
                                  "vtkDataObject::FIELD_ASSOCIATION_POINTS", "delete")
         tv_identification_final_thresholded_mesh = apply_vtk_geom_filter(th.GetOutputPort(), True)
 
-        mv_id = top_ids[0]  # first point on MV (same trick as original code)
-        top_endo_ids = self._get_top_endo_ids(mv_id, tv_identification_final_thresholded_mesh)
+        top_endo_ids = self._tv_side_arc_ids(tv_identification_final_thresholded_mesh, tv_c)
 
         write_to_vtx(os.path.join(self.outdir, "ids_TOP_ENDO.vtx"), top_endo_ids)
 
@@ -822,71 +822,20 @@ class RingDetector:
 
         return top_cut
 
-    def _get_region_excluding_ids(self,
-                                  mesh: vtk.vtkPolyData,
-                                  ids_to_exclude: list[int],
-                                  debug: bool = False) -> vtk.vtkPolyData:
+    @staticmethod
+    def _tv_side_arc_ids(top_cut_arcs: vtk.vtkPolyData, tv_center) -> np.ndarray:
         """
-        Equivalent to get_region_not_including_ids(mesh, ids) in extract_rings.py.
-        Splits mesh into connected regions and returns the first region that
-        does NOT contain any of the specified point IDs.
+        Point IDs of the arc of the SVC-IVC top cut that lies nearer the TV centre.
+
+        Without its SVC and IVC points the top cut falls into two arcs. Choosing by position rather than by the
+        loop's first point keeps the choice independent of the cell winding of the input surface.
         """
-        # initialize connectivity filter for specified regions
-        conn = init_connectivity_filter(mesh, ExtractionModes.SPECIFIED_REGIONS)
-        num_regions = conn.GetNumberOfExtractedRegions()
-
-        found_region = None
-        for region_id in range(num_regions):
-            conn.AddSpecifiedRegion(region_id)
-            conn.Update()
-            region = conn.GetOutput()
-            region = clean_polydata(region)
-
-            pts = vtk_to_numpy(region.GetPointData().GetArray("Ids"))
-
-            # If none of the exclude IDs appear here, this is our region
-            contains = False
-            for ex in ids_to_exclude:
-                if ex in pts:
-                    contains = True
-                    break
-
-            if not contains:
-                found_region = region_id
-                break
-
-            # Remove and continue
-            conn.DeleteSpecifiedRegion(region_id)
-            conn.Update()
-
-        if found_region is None:
-            # fallback: empty polydata
-            return vtk.vtkPolyData()
-
-        # Select the found region and return
-        conn.InitializeSpecifiedRegionList()
-        conn.AddSpecifiedRegion(found_region)
-        conn.Update()
-        return conn.GetOutput()
-
-    def _get_top_endo_ids(self,
-                          mv_id: int,
-                          threshed_mesh: vtk.vtkPolyData,
-                          debug: bool = False) -> np.ndarray:
-        """
-        Equivalent to get_top_endo_ids(...) from extract_rings.py.
-        Starts from the thresholded mesh, excludes the single MV ID,
-        cleans the result, and returns the remaining point IDs.
-        """
-        # Exclude MV point from the mesh
-        region = self._get_region_excluding_ids(threshed_mesh, [mv_id], debug=debug)
-        cleaned = clean_polydata(region)
-
-        # Extract its 'Ids' array
-        ids_array = cleaned.GetPointData().GetArray("Ids")
-        top_endo_ids = vtk_to_numpy(ids_array)
-
-        return top_endo_ids
+        arcs = pv.wrap(clean_polydata(top_cut_arcs)).connectivity()
+        arc_labels = arcs.point_data['RegionId']
+        tv_side_label = min(np.unique(arc_labels),
+                            key=lambda label: np.linalg.norm(arcs.points[arc_labels == label].mean(axis=0)
+                                                             - np.asarray(tv_center)))
+        return np.asarray(arcs.point_data['Ids'])[arc_labels == tv_side_label]
 
     # -------------------- Specialized TOP_EPI/ENDO Workflow --------------------
     # -------------------- Re-usable helper for separate EPI / ENDO ---------
@@ -897,7 +846,7 @@ class RingDetector:
                              svc_coords_for_buggy_comparison: List[List[float]],
                              ivc_actual_node_ids: np.ndarray,
                              svc_actual_node_ids: np.ndarray,
-                             tv_ring_node_ids_for_mv_id: np.ndarray,
+                             tv_center,
                              surface_name: str,
                              vtx_filename: str,
                              debug: bool = False) -> np.ndarray | None:
@@ -939,8 +888,7 @@ class RingDetector:
                                  "vtkDataObject::FIELD_ASSOCIATION_POINTS", "delete")
         threshed = apply_vtk_geom_filter(th.GetOutputPort())
 
-        mv_id = pts_ids[0]
-        final_ids = self._get_top_endo_ids(mv_id, threshed, debug=debug)
+        final_ids = self._tv_side_arc_ids(threshed, tv_center)
 
         write_to_vtx(os.path.join(self.outdir, vtx_filename), final_ids)
         return final_ids
@@ -982,7 +930,7 @@ class RingDetector:
             svc_coords_for_buggy_comparison=svc_coords_epi,
             ivc_actual_node_ids=vtk_to_numpy(ivc_ring.vtk_polydata.GetPointData().GetArray("Ids")),
             svc_actual_node_ids=vtk_to_numpy(svc_ring.vtk_polydata.GetPointData().GetArray("Ids")),
-            tv_ring_node_ids_for_mv_id=vtk_to_numpy(tv_ring.vtk_polydata.GetPointData().GetArray("Ids")),
+            tv_center=tv_ring.center,
             surface_name="EPI",
             vtx_filename="ids_TOP_EPI.vtx",
             debug=debug
@@ -1016,7 +964,7 @@ class RingDetector:
             svc_coords_for_buggy_comparison=mapped_svc_coords,
             ivc_actual_node_ids=mapped_ivc_ids,
             svc_actual_node_ids=mapped_svc_ids,
-            tv_ring_node_ids_for_mv_id=vtk_to_numpy(tv_ring.vtk_polydata.GetPointData().GetArray("Ids")),
+            tv_center=tv_ring.center,
             surface_name="ENDO",
             vtx_filename="ids_TOP_ENDO.vtx",
             debug=debug)
