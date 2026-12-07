@@ -32,6 +32,7 @@ from vtk.numpy_interface import dataset_adapter as dsa
 import standalones.function
 import vtk_openCARP_methods_ibt.AugmentA_methods.vtk_operations
 from Atrial_LDRBM.LDRBM.Fiber_LA import Methods_LA
+from Atrial_LDRBM.LDRBM.Fiber_RA.bilayer_layers import ENDO_EPI_CONNECTION_TAG
 from Atrial_LDRBM.LDRBM.Fiber_LA.Methods_LA import generate_spline_points
 from vtk_openCARP_methods_ibt.mathematical_operations.vector_operations import normalize_vectors, \
     get_normalized_cross_product
@@ -129,8 +130,7 @@ def generate_bilayer(args, job, endo, epi, max_dist=np.inf):
     fibers = np.zeros((len(endo_ids), 3), dtype="float32")
     fibers[:, 0] = 1
 
-    tag = np.ones((len(endo_ids),), dtype=int)
-    tag[:] = 100
+    tag = np.full((len(endo_ids),), ENDO_EPI_CONNECTION_TAG, dtype=int)
 
     meshNew = dsa.WrapDataObject(polydata)
     meshNew.CellData.append(tag, "elemTag")
@@ -143,23 +143,13 @@ def generate_bilayer(args, job, endo, epi, max_dist=np.inf):
     if args.debug:
         vtk_xml_unstructured_grid_writer(job.ID + "/result_RA/test_LA_RA_bilayer.vtu", bilayer_1)
 
-    reader = vtk.vtkXMLUnstructuredGridReader()
-    reader.SetFileName(job.ID + "/result_RA/test_LA_RA_bilayer.vtu")  #
-    reader.Update()
-    test = reader.GetOutput()
-
-    bilayer = vtk_append([endo, epi, test], True)
+    bilayer = vtk_append([endo, epi, bilayer_1], True)
 
     if args.ofmt == 'vtk':
         vtk_unstructured_grid_writer(job.ID + "/result_RA/LA_RA_bilayer_with_fiber.vtk", bilayer, store_binary=True)
     else:
         vtk_xml_unstructured_grid_writer(job.ID + "/result_RA/LA_RA_bilayer_with_fiber.vtu",
                                          bilayer)  # Has elemTag!
-
-    reader = vtk.vtkXMLUnstructuredGridReader()
-    reader.SetFileName(job.ID + "/result_RA/LA_RA_bilayer_with_fiber.vtu")  # Has elemTag! :)
-    reader.Update()
-    bilayer = reader.GetOutput()
 
     return bilayer
 
