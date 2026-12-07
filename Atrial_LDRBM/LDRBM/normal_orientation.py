@@ -20,10 +20,7 @@ def orient_normals_inward(surface: vtk.vtkPolyData) -> pv.PolyData:
     point inward in every part. Points and cell order are kept, as is all point and cell data except stale normals.
     """
     consistent_surface = _make_winding_consistent(surface)
-    if not consistent_surface.is_all_triangles:
-        raise ValueError("Normal orientation needs a surface made of triangles only")
-
-    triangles = consistent_surface.regular_faces
+    triangles = _triangles(consistent_surface)
     part_labels = _connected_part_labels(triangles, consistent_surface.n_points)
     outward_triangles = np.isin(part_labels, _outward_parts(consistent_surface.points, triangles, part_labels))
     triangles[outward_triangles] = triangles[outward_triangles, ::-1]
@@ -31,6 +28,14 @@ def orient_normals_inward(surface: vtk.vtkPolyData) -> pv.PolyData:
     oriented_surface = consistent_surface.copy()
     oriented_surface.regular_faces = triangles
     return oriented_surface
+
+
+def normals_point_inward(surface: vtk.vtkPolyData) -> bool:
+    """True if no connected part of the triangle surface has an outward signed volume; the surface is not changed."""
+    triangle_surface = pv.wrap(surface)
+    triangles = _triangles(triangle_surface)
+    part_labels = _connected_part_labels(triangles, triangle_surface.n_points)
+    return not _outward_parts(triangle_surface.points, triangles, part_labels)
 
 
 def has_same_winding(surface: vtk.vtkPolyData, other_surface: vtk.vtkPolyData) -> bool:
@@ -46,6 +51,12 @@ def _make_winding_consistent(surface: vtk.vtkPolyData) -> pv.PolyData:
     for data in (consistent_surface.cell_data, consistent_surface.point_data):
         data.pop(NORMALS_ARRAY_NAME, None)
     return consistent_surface
+
+
+def _triangles(surface: pv.PolyData) -> np.ndarray:
+    if not surface.is_all_triangles:
+        raise ValueError("Normal orientation needs a surface made of triangles only")
+    return surface.regular_faces
 
 
 def _connected_part_labels(triangles: np.ndarray, point_count: int) -> np.ndarray:

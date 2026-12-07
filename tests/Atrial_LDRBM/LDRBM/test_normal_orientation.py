@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 import pyvista as pv
 
-from Atrial_LDRBM.LDRBM.normal_orientation import has_same_winding, orient_normals_inward
+from Atrial_LDRBM.LDRBM.normal_orientation import has_same_winding, normals_point_inward, orient_normals_inward
 
 SECOND_SPHERE_OFFSET = (10.0, 0.0, 0.0)
 OPENING_HEIGHT = 0.3
@@ -79,3 +79,15 @@ def test_points_and_point_data_are_kept():
 def test_non_triangle_surface_is_rejected():
     with pytest.raises(ValueError):
         orient_normals_inward(pv.Cube())
+
+
+def test_outward_surface_is_reported_and_left_unchanged():
+    sphere = _outward_sphere()
+    original_triangles = sphere.regular_faces.copy()
+
+    assert not normals_point_inward(sphere)
+    np.testing.assert_array_equal(sphere.regular_faces, original_triangles)
+
+
+def test_inward_surface_is_reported_inward():
+    assert normals_point_inward(_flipped(_outward_sphere()))

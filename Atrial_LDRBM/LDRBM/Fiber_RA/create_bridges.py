@@ -30,12 +30,13 @@ import pickle
 import subprocess
 
 import numpy as np
-import pymesh
 import pymeshlab
 import vtk
 from vtk.numpy_interface import dataset_adapter as dsa
 
 import Atrial_LDRBM.LDRBM.Fiber_RA.Methods_RA as Method
+from Atrial_LDRBM.LDRBM.Fiber_RA.bridge_joining import BridgeBoolean, run_limited_boolean, check_epi_faces_inward, \
+    check_joined_bridge, JOIN_LIKELY_CAUSE, TUBE_LIKELY_CAUSE
 from Atrial_LDRBM.LDRBM.Fiber_LA.Methods_LA import generate_spline_points
 from vtk_openCARP_methods_ibt.AugmentA_methods.vtk_operations import vtk_thr
 from vtk_openCARP_methods_ibt.openCARP.exporting import write_to_pts, write_to_elem, write_to_lon
@@ -52,6 +53,8 @@ except ImportError:
 from main_config import get_config
 
 EXAMPLE_DIR = os.path.dirname(os.path.realpath(__file__))
+BILAYER_MESH_TYPE = "bilayer"
+REMESHING_ITERATIONS = 5
 
 
 def add_free_bridge(args, la_epi, ra_epi, CS_p, df, job):
@@ -77,6 +80,11 @@ def add_free_bridge(args, la_epi, ra_epi, CS_p, df, job):
     la_epi_surface = apply_vtk_geom_filter(la_epi)
 
     ra_epi_surface = apply_vtk_geom_filter(ra_epi)
+
+    # Volumetric epi surfaces are extracted from tetrahedra, so only bilayer surfaces carry an input orientation.
+    if args.mesh_type == BILAYER_MESH_TYPE:
+        check_epi_faces_inward(la_epi_surface, "LA")
+        check_epi_faces_inward(ra_epi_surface, "RA")
 
     SVC_p = np.array(df["SVC"])
     IVC_p = np.array(df["IVC"])
@@ -149,26 +157,10 @@ def add_free_bridge(args, la_epi, ra_epi, CS_p, df, job):
         biatrial_mesh = vtk_append([la_e, ra_e])
         vtk_xml_unstructured_grid_writer(job.ID + "/result_RA/LA_epi_RA_epi_with_tag.vtu", biatrial_mesh)
 
+    bridges_dir = os.path.join(job.ID, "bridges")
     bridge_list = ['BB_intern_bridges', 'coronary_sinus_bridge', 'middle_posterior_bridge', 'upper_posterior_bridge']
     for var in bridge_list:
-        mesh_A = pymesh.load_mesh(job.ID + "/bridges/" + str(var) + "_tube.obj")
-        mesh_B = pymesh.load_mesh(job.ID + "/bridges/" + str(var) + "_sphere_1.obj")
-        mesh_C = pymesh.load_mesh(job.ID + "/bridges/" + str(var) + "_sphere_2.obj")
-
-        output_mesh_1 = pymesh.boolean(mesh_A, mesh_B, operation="union", engine="igl")
-
-        output_mesh = pymesh.boolean(output_mesh_1, mesh_C, operation="union", engine="igl")
-
-        m = pymeshlab.Mesh(output_mesh.vertices, output_mesh.faces)
-        # create a new MeshSet
-        ms = pymeshlab.MeshSet()
-        # add the mesh to the MeshSet
-        ms.add_mesh(m, "bridge_mesh")
-        # apply filter
-        ms.meshing_isotropic_explicit_remeshing(iterations=5, targetlen=pymeshlab.PureValue(cfg.remesh_target_length * args.scale), adaptive=True)
-        ms.save_current_mesh(job.ID + "/bridges/" + str(var) + "_bridge_resampled.obj", \
-                             save_vertex_color=False, save_vertex_normal=False, save_face_color=False,
-                             save_wedge_texcoord=False, save_wedge_normal=False)
+        _build_bridge_surface(bridges_dir, var, cfg, args.scale)
 
         subprocess.run(["meshtool",
                         "generate",
@@ -298,32 +290,10 @@ def add_free_bridge(args, la_epi, ra_epi, CS_p, df, job):
 
     bb_fiber_points_data = vtk_to_numpy(generate_spline_points(bb_fiber).GetPoints().GetData())
 
-    logger.info("Union between earth and bridges")
+    logger.info("Joining earth patches and bridges")
     for var in bridge_list:
-
-        # if args.mesh_type == "vol":
-        #     mesh_D = pymesh.load_mesh(job.ID+"/bridges/"+str(var)+"_bridge_resampled.obj")
-        #     mesh_E = pymesh.load_mesh(job.ID+"/bridges/"+str(var)+"_earth.obj")
-        #     output_mesh_2 = pymesh.boolean(mesh_D, mesh_E, operation="union", engine="igl")
-        # elif args.mesh_type == "bilayer":
-        # Here
-        mesh_D = pymesh.load_mesh(job.ID + "/bridges/" + str(var) + "_bridge_resampled.obj")
-        mesh_E = pymesh.load_mesh(job.ID + "/bridges/" + str(var) + "_earth.obj")
-        # # Warning: set -1 if pts normals are pointing outside
-        #output_mesh_2 = pymesh.boolean(mesh_D, mesh_E, operation="union", engine="corefinement")
-        # Use difference if the endo normals are pointing inside
-        output_mesh_2 = pymesh.boolean(mesh_E, mesh_D, operation="difference", engine="corefinement")
-        pymesh.save_mesh(job.ID + "/bridges/" + str(var) + "_union_to_resample.obj", output_mesh_2, ascii=True)
-        logger.info("Union between earth and bridges in " + var)
-
-        ms = pymeshlab.MeshSet()
-        # if args.just_bridges and var == 'BB_intern_bridges':
-        # job.ID='../'+job.ID# Change if you enter from ra_main and not from pipeline.py, otherwise comment the line
-        ms.load_new_mesh(job.ID + "/bridges/" + str(var) + "_union_to_resample.obj")
-        ms.meshing_isotropic_explicit_remeshing(iterations=5, targetlen=pymeshlab.PureValue(cfg.remesh_target_length * args.scale), adaptive=True)
-        ms.save_current_mesh(job.ID + "/bridges/" + str(var) + "_union.obj", save_vertex_color=False,
-                             save_vertex_normal=False, save_face_color=False, save_wedge_texcoord=False,
-                             save_wedge_normal=False)
+        _join_bridge_to_earth_patch(bridges_dir, var, cfg, args.scale)
+        logger.info("Joined earth patch and bridge in " + var)
 
         if args.mesh_type == "vol":
             subprocess.run(["meshtool",
@@ -332,22 +302,22 @@ def add_free_bridge(args, la_epi, ra_epi, CS_p, df, job):
                             "-ofmt=vtk",
                             "-prsv_bdry=1",
                             # "-scale={}".format(0.4*args.scale),
-                            "-surf=" + job.ID + "/bridges/" + str(var) + "_union.obj",
-                            "-outmsh=" + job.ID + "/bridges/" + str(var) + "_union_mesh.vtk"])
+                            "-surf=" + job.ID + "/bridges/" + str(var) + "_join.obj",
+                            "-outmsh=" + job.ID + "/bridges/" + str(var) + "_join_mesh.vtk"])
 
             reader = vtk.vtkUnstructuredGridReader()  # vtkXMLUnstructuredGridReader
-            reader.SetFileName(job.ID + "/bridges/" + str(var) + "_union_mesh.vtk")
+            reader.SetFileName(job.ID + "/bridges/" + str(var) + "_join_mesh.vtk")
             reader.Update()
-            bridge_union = reader.GetOutput()
+            joined_bridge = reader.GetOutput()
         elif args.mesh_type == "bilayer":
 
             reader = vtk.vtkOBJReader()
-            reader.SetFileName(job.ID + "/bridges/" + str(var) + "_union.obj")
+            reader.SetFileName(job.ID + "/bridges/" + str(var) + "_join.obj")
             reader.Update()
-            bridge_union = vtk.vtkUnstructuredGrid()
-            bridge_union.DeepCopy(reader.GetOutput())
+            joined_bridge = vtk.vtkUnstructuredGrid()
+            joined_bridge.DeepCopy(reader.GetOutput())
 
-        tag = np.zeros(bridge_union.GetNumberOfCells(), dtype="int")
+        tag = np.zeros(joined_bridge.GetNumberOfCells(), dtype="int")
 
         if var == 'BB_intern_bridges':
             tag[:] = bachmann_bundel_internal
@@ -358,10 +328,10 @@ def add_free_bridge(args, la_epi, ra_epi, CS_p, df, job):
         elif var == 'upper_posterior_bridge':
             tag[:] = upper_posterior_bridge_left
 
-        fiber = np.ones((bridge_union.GetNumberOfCells(), 3), dtype="float32")
+        fiber = np.ones((joined_bridge.GetNumberOfCells(), 3), dtype="float32")
 
         if var == 'BB_intern_bridges':
-            fiber = Method.assign_element_fiber_around_path_within_radius(bridge_union, bb_fiber_points_data,
+            fiber = Method.assign_element_fiber_around_path_within_radius(joined_bridge, bb_fiber_points_data,
                                                                           3 * args.scale, fiber, smooth=True)
         elif var == 'coronary_sinus_bridge':
             fiber[:] = csb_fiber
@@ -370,11 +340,11 @@ def add_free_bridge(args, la_epi, ra_epi, CS_p, df, job):
         elif var == 'upper_posterior_bridge':
             fiber[:] = upb_fiber
 
-        meshNew = dsa.WrapDataObject(bridge_union)
+        meshNew = dsa.WrapDataObject(joined_bridge)
         meshNew.CellData.append(tag, "elemTag")
         meshNew.CellData.append(fiber, "fiber")
 
-        vtk_unstructured_grid_writer(job.ID + "/bridges/" + str(var) + "_union_mesh.vtk",
+        vtk_unstructured_grid_writer(job.ID + "/bridges/" + str(var) + "_join_mesh.vtk",
                                      meshNew.VTKObject)  # we have the elemTags here
 
         if var == 'BB_intern_bridges':
@@ -387,22 +357,22 @@ def add_free_bridge(args, la_epi, ra_epi, CS_p, df, job):
             up = meshNew.VTKObject
 
     reader = vtk.vtkUnstructuredGridReader()
-    reader.SetFileName(job.ID + "/bridges/BB_intern_bridges_union_mesh.vtk")
+    reader.SetFileName(job.ID + "/bridges/BB_intern_bridges_join_mesh.vtk")
     reader.Update()
     bb = reader.GetOutput()
 
     reader = vtk.vtkUnstructuredGridReader()
-    reader.SetFileName(job.ID + "/bridges/coronary_sinus_bridge_union_mesh.vtk")
+    reader.SetFileName(job.ID + "/bridges/coronary_sinus_bridge_join_mesh.vtk")
     reader.Update()
     cs = reader.GetOutput()
 
     reader = vtk.vtkUnstructuredGridReader()
-    reader.SetFileName(job.ID + "/bridges/middle_posterior_bridge_union_mesh.vtk")
+    reader.SetFileName(job.ID + "/bridges/middle_posterior_bridge_join_mesh.vtk")
     reader.Update()
     mp = reader.GetOutput()
 
     reader = vtk.vtkUnstructuredGridReader()
-    reader.SetFileName(job.ID + "/bridges/upper_posterior_bridge_union_mesh.vtk")
+    reader.SetFileName(job.ID + "/bridges/upper_posterior_bridge_join_mesh.vtk")
     reader.Update()
     up = reader.GetOutput()
 
@@ -464,3 +434,45 @@ def add_free_bridge(args, la_epi, ra_epi, CS_p, df, job):
         el_epi = vtk_to_numpy(epi.GetCellData().GetArray('fiber'))
         sheet_epi = vtk_to_numpy(epi.GetCellData().GetArray('sheet'))
         write_to_lon(job.ID + '/result_RA/LA_RA_vol_with_fiber.lon', el_epi, sheet_epi)
+
+
+def _bridge_file(bridges_dir, bridge_name, suffix):
+    return os.path.join(bridges_dir, f"{bridge_name}{suffix}")
+
+
+def _build_bridge_surface(bridges_dir, bridge_name, cfg, scale):
+    """Unite the bridge tube with its two end spheres and remesh it to <bridge>_bridge_resampled.obj."""
+    tube_with_first_sphere = _bridge_file(bridges_dir, bridge_name, "_tube_sphere_1.obj")
+    bridge_surface = _bridge_file(bridges_dir, bridge_name, "_bridge.obj")
+    for first_path, second_path, output_path in (
+            (_bridge_file(bridges_dir, bridge_name, "_tube.obj"),
+             _bridge_file(bridges_dir, bridge_name, "_sphere_1.obj"), tube_with_first_sphere),
+            (tube_with_first_sphere, _bridge_file(bridges_dir, bridge_name, "_sphere_2.obj"), bridge_surface)):
+        run_limited_boolean(BridgeBoolean(bridge_name, first_path, second_path, operation="union", engine="igl",
+                                          output_path=output_path, likely_cause=TUBE_LIKELY_CAUSE), cfg)
+    _remesh(bridge_surface, _bridge_file(bridges_dir, bridge_name, "_bridge_resampled.obj"),
+            cfg.remesh_target_length * scale)
+
+
+def _join_bridge_to_earth_patch(bridges_dir, bridge_name, cfg, scale):
+    """Join the bridge to its earth patch and remesh the joined bridge to <bridge>_join.obj, checking both results."""
+    earth_patch = _bridge_file(bridges_dir, bridge_name, "_earth.obj")
+    joined_bridge = _bridge_file(bridges_dir, bridge_name, "_join_to_resample.obj")
+    remeshed_joined_bridge = _bridge_file(bridges_dir, bridge_name, "_join.obj")
+    # The difference attaches the bridge because the earth patch normals point inward (see check_epi_faces_inward).
+    run_limited_boolean(BridgeBoolean(bridge_name, earth_patch,
+                                      _bridge_file(bridges_dir, bridge_name, "_bridge_resampled.obj"),
+                                      operation="difference", engine="corefinement", output_path=joined_bridge,
+                                      likely_cause=JOIN_LIKELY_CAUSE), cfg)
+    check_joined_bridge(bridge_name, joined_bridge, earth_patch)
+    _remesh(joined_bridge, remeshed_joined_bridge, cfg.remesh_target_length * scale)
+    check_joined_bridge(bridge_name, remeshed_joined_bridge, earth_patch)
+
+
+def _remesh(input_path, output_path, target_edge_length):
+    mesh_set = pymeshlab.MeshSet()
+    mesh_set.load_new_mesh(input_path)
+    mesh_set.meshing_isotropic_explicit_remeshing(iterations=REMESHING_ITERATIONS,
+                                                  targetlen=pymeshlab.PureValue(target_edge_length), adaptive=True)
+    mesh_set.save_current_mesh(output_path, save_vertex_color=False, save_vertex_normal=False, save_face_color=False,
+                               save_wedge_texcoord=False, save_wedge_normal=False)
