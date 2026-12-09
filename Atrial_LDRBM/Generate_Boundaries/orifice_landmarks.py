@@ -26,6 +26,10 @@ RING_NAME_OF_ORIFICE = {
 LA_RING_NAMES = ("MV", "LIPV", "LSPV", "RIPV", "RSPV")
 RA_RING_NAMES = ("TV", "IVC", "SVC", "CS")
 VALVE_RING_NAMES = ("MV", "TV")
+# The cut removes every cell touching the cutting sphere, so ring points lie up to about one edge of the cut mesh
+# beyond the radius, and resampling shifts them further (up to 2.1 mm observed). A lopsided ring's centre can
+# therefore lie past the radius; this margin tolerates that while other orifices stay well out of reach.
+RING_DISTANCE_MARGIN = 3.0
 
 
 @dataclass(frozen=True)
@@ -57,9 +61,12 @@ class OrificeLandmarks:
             raise ValueError(f"Orifice coordinates are incomplete; missing {missing}")
         return OrificeLandmarks(centres, self.vein_cutting_radius, self.valve_cutting_radius)
 
-    def max_ring_distance(self, ring_name: str) -> float:
-        """A cut ring lies within the cutting sphere, so its centre cannot be farther from the picked centre."""
+    def cutting_radius(self, ring_name: str) -> float:
         return self.valve_cutting_radius if ring_name in VALVE_RING_NAMES else self.vein_cutting_radius
+
+    def max_ring_distance(self, ring_name: str) -> float:
+        """A cut ring hugs the cutting sphere, so its centre cannot lie much farther from the picked centre."""
+        return self.cutting_radius(ring_name) + RING_DISTANCE_MARGIN
 
 
 def name_rings_by_landmarks(rings: list, landmarks: OrificeLandmarks, atrium: str) -> None:
@@ -87,6 +94,7 @@ def name_rings_by_landmarks(rings: list, landmarks: OrificeLandmarks, atrium: st
         if distance > landmarks.max_ring_distance(ring_name):
             raise ValueError(
                 f"{atrium}: closest ring to the picked {ring_name} centre is {distance:.1f} mm away, more than its "
-                f"cutting radius of {landmarks.max_ring_distance(ring_name)} mm; check the orifice coordinates."
+                f"cutting radius of {landmarks.cutting_radius(ring_name)} mm plus {RING_DISTANCE_MARGIN} mm; "
+                "check the orifice coordinates."
             )
         rings[ring_index].name = ring_name
