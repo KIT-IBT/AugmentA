@@ -1,12 +1,20 @@
-pandas~=1.5.2,
-transformations~=2022.9.26,
-h5py~=3.7.0,
-meshio~=5.3.4,
-scikit-learn~=1.2.1,
-pandas==1.5.3,
-numpy==1.24.0,
-matplotlib==3.7.2,
-matplotlib-inline==0.1.6,
-fonttools >=4.43.0,
-pillow>=10.3.0,
+# Python packages for a native install (Python 3.10, Linux x86_64), see "Setup" in README.md.
+# Install this file after carputils and PyMesh so that the numpy pin below wins.
+# docker/requirements.txt is a separate, shorter list: the Dockerfiles install vtk, pymeshfix and pymeshlab themselves.
+numpy==1.24.0
+pandas==1.5.3
+scipy==1.11.0
+scikit-learn~=1.2.1
+transformations~=2022.9.26
+h5py~=3.7.0
+meshio~=5.3.4
+matplotlib==3.7.2
+matplotlib-inline==0.1.6
+fonttools>=4.43.0
+pillow>=12.3.0
 ruamel.yaml~=0.19.1
+vtk==9.3.1
+pyvista==0.48.4
+pymeshfix==0.18.1
+pymeshlab==2023.12.post2
+vtk-openCARP-methods-ibt==1.0.5

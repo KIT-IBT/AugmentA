@@ -6,25 +6,6 @@ authors = [{ name = "lourdes.diaz", email = "lourdes.diaz@kit.edu" },
     { name = "Pascal Maierhofer", email = "pascal.maierhofer@kit.edu" }]
 license = "ACADEMIC PUBLIC LICENSE (openCARP, v1.0)"
 readme = "README.md"
-requires-python = "^3.10"
-
-dependencies = [
-    "pandas~=1.5.2",
-    "transformations~=2022.9.26",
-    "h5py~=3.7.0",
-    "meshio~=5.3.4",
-    "scikit-learn~=1.2.1",
-    "pandas==1.5.3",
-    "numpy==1.24.0",
-    "matplotlib==3.7.2",
-    "matplotlib-inline==0.1.6",
-    "fonttools >=4.43.0",
-    "pillow>=10.3.0",
-    "ruamel.yaml~=0.19.1"
-]
-
-
-
-[build-system]
-requires = ["poetry-core"]
-build-backend = "poetry.core.masonry.api"
+# numpy 1.24, pandas 1.5 and scikit-learn 1.2 have no wheels for Python 3.12 or newer
+requires-python = ">=3.10,<3.12"
+# Dependencies are listed in requirements.txt (see "Setup" in README.md)

@@ -23,25 +23,48 @@ Laplace-Dirichlet-Rule-based-Method.
 
 ## Setup
 
-Create a python virtual environment to install the current requirements after installing the requirements of carputils:
+The native setup is tested on Linux x86_64 (Ubuntu 22.04/24.04) with **Python 3.10**; Python 3.11 is the newest
+supported version because the pinned numpy, pandas and scikit-learn have no wheels for later versions. Some pinned
+packages (vtk, pymeshlab, the PyMesh wheel) only exist for x86_64. On macOS or ARM machines use the Docker images
+instead, see [docker/README.md](docker/README.md).
+
+Follow the steps in this order: carputils may upgrade numpy, and installing AugmentA's `requirements.txt` last
+restores the numpy version AugmentA needs (1.24.0).
+
+1. Create and activate a Python 3.10 virtual environment (e.g. with `pyenv local 3.10` first):
+
+   ```
+   python3.10 -m venv ~/myEnv
+   source ~/myEnv/bin/activate
+   ```
+
+2. Install [openCARP](https://opencarp.org/download/installation) and
+   [carputils](https://git.opencarp.org/openCARP/carputils) into this environment.
+
+3. Install PyMesh (see [Installing PyMesh](#installing-pymesh) below).
+
+4. Install AugmentA's requirements:
+
+   ```
+   pip install -r requirements.txt
+   ```
+
+### Installing PyMesh
+
+PyMesh is not on PyPI. On Linux x86_64 with Python 3.10 the prebuilt `pymesh2` wheel is the fastest option:
 
 ```
-python -m venv ~/myEnv
-source ~/myEnv/bin/activate
-pip install -r requirements.txt
+git clone https://github.com/nuvolos-cloud/PyMesh
+pip install -r PyMesh/python/requirements.txt
+pip install https://github.com/nuvolos-cloud/PyMesh/releases/download/v0.3.1/pymesh2-0.3.1-cp310-cp310-linux_x86_64.whl
 ```
 
-Download the submodule with the helper methods:
-```git submodule update --init --recursive```
-
-Install [PyMesh](https://pymesh.readthedocs.io/en/latest/installation.html)
-
-Go to the carputils folder and re-install carputils' requirements (assuming that carputils was installed in the home
-folder):
+Otherwise build it from source following the [PyMesh instructions](https://pymesh.readthedocs.io/en/latest/installation.html).
+With GCC 13 or newer (e.g. Ubuntu 24.04) the build needs these flags:
 
 ```
-cd ~/carputils
-pip install -r requirements.txt
+export CXXFLAGS="-include cstddef -include cstdint -include limits -Wno-changes-meaning"
+export CFLAGS="-fcommon"
 ```
 
 ## Usage
@@ -88,7 +111,6 @@ Nevertheless, the current config setting will be stored to `{main_dir}/_configs/
 - Fiber_LA: LAA labeling (check LPVs identification functions distinguish_Pvs and optimize_PVs in la_generate_fiber.py)
 - Fiber_RA: PMs (check step in function Method.downsample_path in ra_generate_fiber.py), bridges (boolean operations and
   normal directions of original mesh)
-- If facing problems with PyMesh install it from https://github.com/PyMesh/PyMesh and follow the instructions
 
 ## Citation
 

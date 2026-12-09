@@ -1,12 +1,13 @@
-pandas~=1.5.2,
-transformations~=2022.9.26,
-h5py~=3.7.0,
-meshio~=5.3.4,
-scikit-learn~=1.2.1,
-pandas==1.5.3,
-numpy==1.24.0,
-matplotlib==3.7.2,
-matplotlib-inline==0.1.6,
-fonttools >=4.43.0,
-pillow>=10.3.0,
+# Packages installed by the Dockerfiles from this list. Kept separate from the root requirements.txt because the
+# Dockerfiles install vtk, pymeshfix, pymeshlab and vtk-openCARP-methods-ibt themselves (per architecture).
+numpy==1.24.0
+pandas==1.5.3
+scikit-learn~=1.2.1
+transformations~=2022.9.26
+h5py~=3.7.0
+meshio~=5.3.4
+matplotlib==3.7.2
+matplotlib-inline==0.1.6
+fonttools>=4.43.0
+pillow>=12.3.0
 ruamel.yaml~=0.19.1
