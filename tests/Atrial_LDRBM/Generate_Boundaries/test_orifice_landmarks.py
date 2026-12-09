@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from Atrial_LDRBM.Generate_Boundaries.orifice_landmarks import OrificeLandmarks, name_rings_by_landmarks, \
-    RA_RING_NAMES
+    RA_RING_NAMES, RING_DISTANCE_MARGIN
 
 VEIN_RADIUS = 7.5
 VALVE_RADIUS = 17.5
@@ -73,12 +73,22 @@ def test_rejects_fewer_rings_than_orifices():
         name_rings_by_landmarks(rings, _landmarks(), "RA")
 
 
-def test_rejects_ring_outside_cutting_radius():
+def test_rejects_ring_beyond_cutting_radius_and_margin():
+    rings = _rings_near(RA_CENTRES_BY_ORIFICE_NAME.values())
+    rings[1] = _ring((40.0 + VEIN_RADIUS + RING_DISTANCE_MARGIN + SMALL_OFFSET, 0.0, 0.0))
+
+    with pytest.raises(ValueError, match="IVC centre is .* more than its cutting radius of 7.5 mm plus"):
+        name_rings_by_landmarks(rings, _landmarks(), "RA")
+
+
+def test_accepts_lopsided_ring_just_beyond_cutting_radius():
+    # The cut leaves ring points outside the cutting sphere, so an off-centre cut puts the ring centre past the radius
     rings = _rings_near(RA_CENTRES_BY_ORIFICE_NAME.values())
     rings[1] = _ring((40.0 + VEIN_RADIUS + SMALL_OFFSET, 0.0, 0.0))
 
-    with pytest.raises(ValueError, match="IVC centre is .* more than its cutting radius of 7.5 mm"):
-        name_rings_by_landmarks(rings, _landmarks(), "RA")
+    name_rings_by_landmarks(rings, _landmarks(), "RA")
+
+    assert rings[1].name == "IVC"
 
 
 def test_valve_allows_valve_cutting_radius():
