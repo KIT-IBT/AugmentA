@@ -69,6 +69,20 @@ def test_merge_part_orifice_files_combines_both_atria(tmp_path):
         "orifice_name,x,y,z", "mitral valve,1,2,3", "tricuspid valve,4,5,6"]
 
 
+def test_merge_part_orifice_files_keeps_previous_centres_of_atrium_without_part_file(tmp_path):
+    meshpath = _write_biatrial_surface(str(tmp_path))
+    parts_dir = tmp_path / "biatrial_atria"
+    parts_dir.mkdir()
+    (parts_dir / "LA_orifices.csv").write_text("orifice_name,x,y,z\nmitral valve,7,8,9\n")
+    output_path = tmp_path / "biatrial_orifices.csv"
+    output_path.write_text("orifice_name,x,y,z\nmitral valve,1,2,3\ntricuspid valve,4,5,6\n")
+
+    merge_part_orifice_files(meshpath, str(output_path))
+
+    assert sorted(output_path.read_text().splitlines()) == sorted([
+        "orifice_name,x,y,z", "mitral valve,7,8,9", "tricuspid valve,4,5,6"])
+
+
 def test_open_biatrial_orifices_opens_each_atrium_and_merges(tmp_path):
     meshpath = _write_biatrial_surface(str(tmp_path))
     opened_atria = []
