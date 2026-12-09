@@ -30,13 +30,15 @@ import subprocess
 
 import numpy as np
 import pymeshlab
+import pyvista as pv
 import vtk
 from vtk.numpy_interface import dataset_adapter as dsa
 
 import Atrial_LDRBM.LDRBM.Fiber_RA.Methods_RA as Method
+from Atrial_LDRBM.Generate_Boundaries.orifice_landmarks import LA_RING_NAMES, RA_RING_NAMES
 from Atrial_LDRBM.LDRBM.Fiber_RA.bilayer_layers import check_bilayer_layers, load_element_tags
 from Atrial_LDRBM.LDRBM.Fiber_RA.bridge_joining import BridgeBoolean, run_limited_boolean, check_epi_faces_inward, \
-    check_joined_bridge, JOIN_LIKELY_CAUSE, TUBE_LIKELY_CAUSE
+    check_joined_bridge, check_earth_patch_clear_of_orifices, orifice_rims, JOIN_LIKELY_CAUSE, TUBE_LIKELY_CAUSE
 from Atrial_LDRBM.LDRBM.Fiber_LA.Methods_LA import generate_spline_points
 from vtk_openCARP_methods_ibt.AugmentA_methods.vtk_operations import vtk_thr
 from vtk_openCARP_methods_ibt.openCARP.exporting import write_to_pts, write_to_elem, write_to_lon
@@ -173,6 +175,9 @@ def add_free_bridge(args, la_epi, ra_epi, CS_p, df, job):
     logger.info('reading done!')
 
     bridge_list = ['BB_intern_bridges', 'coronary_sinus_bridge', 'middle_posterior_bridge', 'upper_posterior_bridge']
+    # A volumetric epi surface is closed, so only bilayer epi surfaces have orifice rims to check against
+    rims = orifice_rims(pv.wrap(apply_vtk_geom_filter(la_ra_usg))) if args.mesh_type == BILAYER_MESH_TYPE else None
+    orifice_centres = {name: np.array(df[name]) for name in LA_RING_NAMES + RA_RING_NAMES if name in df}
     earth_cell_ids_list = []
     for var in bridge_list:
         logger.info(var)
@@ -206,6 +211,8 @@ def add_free_bridge(args, la_epi, ra_epi, CS_p, df, job):
 
         earth = apply_vtk_geom_filter(apply_extract_cell_filter(la_ra_usg, earth_cell_ids))
         earth = clean_polydata(earth)
+        if rims is not None:
+            check_earth_patch_clear_of_orifices(var, pv.wrap(earth), rims, orifice_centres)
 
         # meshNew = dsa.WrapDataObject(cleaner.GetOutput())
         vtk_obj_writer(job.ID + "/bridges/" + str(var) + "_earth.obj", earth)

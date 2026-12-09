@@ -9,10 +9,12 @@ import os
 import subprocess
 import sys
 from dataclasses import dataclass
+from typing import Dict
 
 import numpy as np
 import pyvista as pv
 import vtk
+from scipy.spatial import cKDTree
 
 from Atrial_LDRBM.LDRBM.normal_orientation import normals_point_inward
 from config_types import BridgeConfig
@@ -22,6 +24,13 @@ BYTES_PER_GB = 1024 ** 3
 NO_MEMORY_LIMIT = 0
 MEMORY_LIMIT_PLATFORM = 'linux'  # RLIMIT_AS is enforced on Linux (and so in Docker); elsewhere only the timeout
 STDERR_TAIL_LINES = 5
+# The earth patch consists of epi cells, so its border points on an orifice rim coincide with rim points
+SAME_POINT_TOLERANCE = 1e-6
+BRIDGE_POSITION_FIELDS = {
+    'middle_posterior_bridge': 'bridges.mpb_position',
+    'upper_posterior_bridge': 'bridges.upb_position',
+    'coronary_sinus_bridge': 'bridges.cs_tv_offset',
+}
 
 JOIN_LIKELY_CAUSE = "a degenerate earth patch, or one facing the wrong way"
 TUBE_LIKELY_CAUSE = "a degenerate bridge tube or end sphere"
@@ -66,6 +75,37 @@ def check_epi_faces_inward(epi_surface: vtk.vtkPolyData, atrium: str) -> None:
     if not normals_point_inward(epi_surface):
         raise BridgeJoiningError(f"{atrium} epi normals point outward; bridges can only be joined to atria whose "
                                  f"normals point inward")
+
+
+def orifice_rims(epi_surface: pv.PolyData) -> pv.PolyData:
+    """The open borders of the (bilayer) epi surfaces, i.e. the rims of the cut orifices."""
+    return _border_edges(epi_surface.clean())
+
+
+def check_earth_patch_clear_of_orifices(bridge_name: str, earth_patch: pv.PolyData, rims: pv.PolyData,
+                                        orifice_centres: Dict[str, np.ndarray]) -> None:
+    """
+    A bridge ending on an orifice rim gets an earth patch cut open by the orifice, so the patch no longer caps the
+    bridge end and the join comes out empty; stop with the orifice named instead.
+    """
+    border_points = _border_edges(earth_patch.clean()).points
+    if rims.n_points == 0 or len(border_points) == 0:
+        return
+    gaps, _ = cKDTree(rims.points).query(border_points)
+    points_on_rim = border_points[gaps < SAME_POINT_TOLERANCE]
+    if len(points_on_rim) == 0:
+        return
+
+    orifice = _nearest_orifice(points_on_rim.mean(axis=0), orifice_centres)
+    position_hint = (f" or move the bridge with {BRIDGE_POSITION_FIELDS[bridge_name]} in the AugmentA config"
+                     if bridge_name in BRIDGE_POSITION_FIELDS else "")
+    raise BridgeJoiningError(f"Bridge {bridge_name} ends on the rim of the {orifice} orifice, which cuts into its "
+                             f"earth patch so the bridge cannot be joined. Check the {orifice} orifice "
+                             f"coordinate{position_hint}.")
+
+
+def _nearest_orifice(point: np.ndarray, orifice_centres: Dict[str, np.ndarray]) -> str:
+    return min(orifice_centres, key=lambda name: np.linalg.norm(np.asarray(orifice_centres[name]) - point))
 
 
 def check_joined_bridge(bridge_name: str, joined_bridge_path: str, earth_patch_path: str) -> None:
