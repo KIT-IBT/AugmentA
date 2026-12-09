@@ -4,19 +4,20 @@
 import argparse
 import os
 import sys
-from typing import Any, Tuple, List, Union
+from typing import Any, Dict, Tuple, List, Optional, Union
 
 import pymeshfix
 import pyvista as pv
 import vtk
 
-from vtk_openCARP_methods_ibt.AugmentA_methods.point_selection import pick_point
 from vtk_openCARP_methods_ibt.vtk_methods.exporting import vtk_polydata_writer
 from vtk_openCARP_methods_ibt.vtk_methods.finder import find_closest_point
 from vtk_openCARP_methods_ibt.vtk_methods.helper_methods import cut_mesh_with_radius
 from vtk_openCARP_methods_ibt.vtk_methods.mapper import point_array_mapper
 from vtk_openCARP_methods_ibt.vtk_methods.reader import smart_reader
 from vtk_openCARP_methods_ibt.AugmentA_methods.vtk_operations import extract_largest_region
+
+from standalones.previous_picks import Coordinate, pick_point_keeping_previous
 
 try:
     from augmentaupgrade.logging_setup import logger, set_log_file
@@ -25,6 +26,8 @@ except ImportError:
 
 # Use dark theme for PyVista plots
 pv.set_plot_theme("dark")
+
+ORIFICE_FILE_SUFFIX = "_orifices.csv"
 
 
 def _save_orifice_coordinates(coords_list, output_path):
@@ -102,6 +105,44 @@ def _load_orifice_coordinates(filepath: str) -> dict:
         coords[row['orifice_name']] = (row['x'], row['y'], row['z'])
 
     return coords
+
+
+def orifice_file_of_mesh(meshpath: str) -> str:
+    """Path of the orifice centres picked on a mesh: '<mesh dir>/<mesh basename>_orifices.csv'."""
+    return f"{os.path.splitext(meshpath)[0]}{ORIFICE_FILE_SUFFIX}"
+
+
+def _stored_orifice_centres(orifice_coordinates_file: Optional[str]) -> Dict[str, Coordinate]:
+    if not orifice_coordinates_file or not os.path.exists(orifice_coordinates_file):
+        return {}
+    centres = _load_orifice_coordinates(orifice_coordinates_file)
+    logger.info(f"Loaded {len(centres)} orifice coordinates from {orifice_coordinates_file}")
+    return centres
+
+
+def _orifice_centre(mesh_vtk, orifice_name: str, stored_centre: Optional[Coordinate],
+                    confirm_stored_centre: bool) -> Coordinate:
+    """Centre of one orifice: the stored one as is, or picked by the user with the stored one preselected."""
+    if stored_centre is not None and not confirm_stored_centre:
+        logger.info(f"Using stored coordinate for {orifice_name}: {stored_centre}")
+        return stored_centre
+
+    mesh_pv = pv.PolyData(mesh_vtk)
+    if mesh_pv.n_points == 0:
+        raise RuntimeError(f"Mesh empty before picking {orifice_name}")
+    return pick_point_keeping_previous(mesh_pv, f"center of the {orifice_name}", stored_centre)
+
+
+def _save_orifice_centres(centres: Dict[str, Coordinate], meshpath: str) -> None:
+    orifice_csv_path = orifice_file_of_mesh(meshpath)
+    rows = [{'orifice_name': name, 'x': float(centre[0]), 'y': float(centre[1]), 'z': float(centre[2])}
+            for name, centre in centres.items()]
+    _save_orifice_coordinates(rows, orifice_csv_path)
+
+    logger.info(f"File: {orifice_csv_path}")
+    for row in rows:
+        logger.info(f"{row['orifice_name']}: ({row['x']:.6f}, {row['y']:.6f}, {row['z']:.6f})")
+    logger.info("Note: If using --save-test-data=1, this data will be auto-copied to tests/test_data/")
 
 
 def parser() -> argparse.ArgumentParser:
@@ -246,7 +287,8 @@ def open_orifices_manually(
         RAA: Union[str, int] = "",
         debug: int = 0,
         apex_coordinate: tuple = None,
-        orifice_coordinates_file: str = None
+        orifice_coordinates_file: str = None,
+        confirm_stored_coordinates: bool = False
 ) -> Tuple[str, int]:
     """
     Open atrial orifices manually by cleaning the mesh, mapping data,
@@ -262,6 +304,9 @@ def open_orifices_manually(
     :param LAA: Placeholder for LAA apex ID (unused)
     :param RAA: Placeholder for RAA apex ID (unused)
     :param debug: Debug flag (0 or 1)
+    :param orifice_coordinates_file: CSV with stored orifice centres; orifices missing in it are picked
+    :param confirm_stored_coordinates: Show each stored centre preselected in a picking window instead of using it
+        silently. Whenever a window was shown, all final centres are saved to '<mesh>_orifices.csv'.
     :return: Tuple of:
         - Path to the cut VTK file
         - Apex point ID on the cut mesh
@@ -299,42 +344,18 @@ def open_orifices_manually(
     except Exception as e:
         raise RuntimeError(f"Orifice list error: {e}")
 
-    # Load orifice coordinates if file provided
-    orifice_coords = {}
-    if orifice_coordinates_file and os.path.exists(orifice_coordinates_file):
-        orifice_coords = _load_orifice_coordinates(orifice_coordinates_file)
-        logger.info(f"Loaded {len(orifice_coords)} orifice coordinates from {orifice_coordinates_file}")
-
-    # Collect coordinates for saving
-    picked_coordinates = []
+    stored_centres = _stored_orifice_centres(orifice_coordinates_file)
+    any_window_shown = confirm_stored_coordinates or any(name not in stored_centres for name in orifices)
+    final_centres = {}
 
     for r_idx, r_name in enumerate(orifices):
         logger.info(f"Processing orifice {r_idx + 1}/{len(orifices)}: {r_name}")
         try:
-            mesh_pv_for_picking = pv.PolyData(current_mesh_vtk)
-
-            if mesh_pv_for_picking.n_points == 0:
-                raise RuntimeError(f"Mesh empty before picking {r_name}")
-
-            # Use stored coordinates if available, otherwise interactive picking
-            if r_name in orifice_coords:
-                picked_pt = orifice_coords[r_name]
-                logger.info(f"Using stored coordinate for {r_name}: {picked_pt}")
-            else:
-                picked_pt = pick_point(mesh_pv_for_picking, f"center of the {r_name}")
-                if picked_pt is None:
-                    raise RuntimeError(f"Picking cancelled or failed for {r_name}")
-
-                # Store the picked coordinate
-                picked_coordinates.append({
-                    'orifice_name': r_name,
-                    'x': float(picked_pt[0]),
-                    'y': float(picked_pt[1]),
-                    'z': float(picked_pt[2])
-                })
-
+            picked_pt = _orifice_centre(current_mesh_vtk, r_name, stored_centres.get(r_name),
+                                        confirm_stored_coordinates)
         except Exception as e:
             raise RuntimeError(f"Point picking failed for {r_name}: {e}")
+        final_centres[r_name] = picked_pt
 
         # Determine radius based on orifice type
         if 'valve' in r_name.lower():
@@ -351,20 +372,9 @@ def open_orifices_manually(
         except Exception as e:
             raise RuntimeError(f"Cutting failed for {r_name}: {e}")
 
-    # Save picked orifice coordinates to input-mesh-named CSV
-    if picked_coordinates:
-        input_mesh_dir = os.path.dirname(meshpath)
-        input_mesh_basename = os.path.splitext(os.path.basename(meshpath))[0]
-
-        orifice_csv_path = os.path.join(input_mesh_dir, f"{input_mesh_basename}_orifices.csv")
-
-        _save_orifice_coordinates(picked_coordinates, orifice_csv_path)
-
-        logger.info(f"File: {orifice_csv_path}")
-        for coord in picked_coordinates:
-            logger.info(f"{coord['orifice_name']}: ({coord['x']:.6f}, {coord['y']:.6f}, {coord['z']:.6f})")
-
-        logger.info(f"Note: If using --save-test-data=1, this data will be auto-copied to tests/test_data/")
+    # The complete set is saved, so a later run can confirm or reuse every centre, not just the newly picked ones
+    if any_window_shown:
+        _save_orifice_centres(final_centres, meshpath)
 
     try:
         model_final_vtk = extract_largest_region(current_mesh_vtk)

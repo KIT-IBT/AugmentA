@@ -48,9 +48,12 @@ from vtkmodules.vtkCommonDataModel import vtkUnstructuredGrid
 
 from standalones.function import cut_into_two_parts
 from standalones.open_orifices_with_curvature import open_orifices_with_curvature
-from standalones.open_orifices_manually import open_orifices_manually, _load_orifice_coordinates
+from standalones.open_orifices_manually import open_orifices_manually, _load_orifice_coordinates, \
+    orifice_file_of_mesh
 from standalones.open_biatrial_orifices import open_biatrial_orifices, merge_part_orifice_files, ATRIA, \
-    APPENDAGE_OF_ATRIUM, PART_ORIFICE_FILE_SUFFIX
+    APPENDAGE_OF_ATRIUM, PART_ORIFICE_FILE_SUFFIX, part_orifice_file
+from standalones.previous_picks import Coordinate, find_previous_pick_file, should_confirm_previous_picks, \
+    pick_point_keeping_previous
 from standalones.prealign_meshes import prealign_meshes
 from standalones.getmarks import get_landmarks
 from standalones.create_SSM_instance import create_SSM_instance
@@ -84,6 +87,8 @@ RAA_APEX_ID_FOR_SSM = 21685
 DEFAULT_MIN_CUTTING_RADIUS = 7.5
 DEFAULT_MAX_CUTTING_RADIUS = 17.5
 APEX_COORDINATE_COLUMNS = ['atrium', 'x', 'y', 'z']
+# Apex coordinates picked on an input mesh are saved as '<input mesh basename>_apexes.csv' next to it
+APEX_FILE_SUFFIX = '_apexes.csv'
 OBJ_EXTENSION = '.obj'
 OBJ_SOURCE_EXTENSIONS = ('.vtk', '.ply')
 
@@ -336,7 +341,8 @@ def _select_orifice_opener(args) -> Callable[..., Tuple[str, int]]:
 
 
 def _orifice_opener_params(args, opener: Callable, meshpath: str, atrium: str,
-                           apex_coordinate: Optional[Tuple[float, float, float]]) -> Dict[str, Any]:
+                           apex_coordinate: Optional[Tuple[float, float, float]],
+                           input_mesh: Path) -> Dict[str, Any]:
     """Build the keyword arguments for one call of a single-atrium orifice opener."""
     params = {'meshpath': meshpath,
               'atrium': atrium,
@@ -345,12 +351,40 @@ def _orifice_opener_params(args, opener: Callable, meshpath: str, atrium: str,
               'min_cutting_radius': getattr(args, 'min_cutting_radius', DEFAULT_MIN_CUTTING_RADIUS),
               'max_cutting_radius': getattr(args, 'max_cutting_radius', DEFAULT_MAX_CUTTING_RADIUS),
               'debug': args.debug}
-    if opener is open_orifices_manually and getattr(args, 'orifice_file', None):
-        params['orifice_coordinates_file'] = args.orifice_file
+    if opener is open_orifices_manually:
+        params.update(_manual_orifice_source(args, input_mesh, atrium))
     # Without a known apex the curvature opener asks for it interactively
     if opener is open_orifices_with_curvature and apex_coordinate is not None:
         params['apex_coordinate'] = apex_coordinate
     return params
+
+
+def _manual_orifice_source(args, input_mesh: Path, atrium: str) -> Dict[str, Any]:
+    """
+    Orifice file arguments of the manual opener: a given orifice file is used silently; otherwise the centres an
+    earlier run picked are shown for confirmation, or used silently without a display.
+    """
+    if getattr(args, 'orifice_file', None):
+        return {'orifice_coordinates_file': args.orifice_file}
+
+    previous_file = find_previous_pick_file(_previous_orifice_files(input_mesh, args.atrium, atrium))
+    if previous_file is None:
+        return {}
+    return {'orifice_coordinates_file': previous_file,
+            'confirm_stored_coordinates': should_confirm_previous_picks(previous_file, str(input_mesh),
+                                                                        _has_no_display(args))}
+
+
+def _previous_orifice_files(input_mesh: Path, input_atrium: str, atrium: str) -> list:
+    """Orifice files an earlier run may have saved for one atrium, most specific first."""
+    input_mesh_orifice_file = orifice_file_of_mesh(str(input_mesh))
+    if input_atrium != "LA_RA":
+        return [input_mesh_orifice_file]
+    return [part_orifice_file(str(input_mesh), atrium), input_mesh_orifice_file]
+
+
+def _has_no_display(args) -> bool:
+    return bool(getattr(args, 'no_plot', False))
 
 
 def _open_orifices(args, paths: WorkflowPaths,
@@ -361,7 +395,7 @@ def _open_orifices(args, paths: WorkflowPaths,
 
     def open_single_atrium(meshpath: str, atrium: str) -> Tuple[str, int]:
         apex_coordinate = apex_coordinates.get(APPENDAGE_OF_ATRIUM[atrium])
-        return opener(**_orifice_opener_params(args, opener, meshpath, atrium, apex_coordinate))
+        return opener(**_orifice_opener_params(args, opener, meshpath, atrium, apex_coordinate, paths.initial_mesh))
 
     if args.atrium == "LA_RA":
         return open_biatrial_orifices(str(paths.initial_mesh), apex_coordinates, open_single_atrium)
@@ -394,17 +428,40 @@ def _orifice_landmarks_after_opening(args, paths: WorkflowPaths) -> Optional[Ori
         valve_cutting_radius=getattr(args, 'max_cutting_radius', DEFAULT_MAX_CUTTING_RADIUS))
 
 
-def _apex_coordinates_before_opening(args, paths: WorkflowPaths) -> Tuple[Dict[str, Tuple[float, float, float]],
-                                                                          Dict[str, Tuple[float, float, float]]]:
+def _apex_sources(args, input_mesh: Path) -> Tuple[Optional[str], Dict[str, Coordinate]]:
+    """
+    Where apex coordinates come from: a given apex file is used silently; otherwise the apexes an earlier run
+    picked are shown for confirmation, or used silently without a display.
+
+    :return: Apex file to use silently (or None), and previous apex coordinates to confirm in the picking windows
+    """
+    if args.apex_file:
+        return args.apex_file, {}
+
+    previous_file = find_previous_pick_file([str(_apex_file_of_mesh(input_mesh))])
+    if previous_file is None:
+        return None, {}
+    if should_confirm_previous_picks(previous_file, str(input_mesh), _has_no_display(args)):
+        return None, _load_apex_coordinates_from_file(previous_file)
+    return previous_file, {}
+
+
+def _apex_file_of_mesh(input_mesh: Path) -> Path:
+    return input_mesh.with_name(input_mesh.stem + APEX_FILE_SUFFIX)
+
+
+def _apex_coordinates_before_opening(args, paths: WorkflowPaths, apex_file: Optional[str],
+                                     previous_apexes: Dict[str, Coordinate]
+                                     ) -> Tuple[Dict[str, Coordinate], Dict[str, Coordinate]]:
     """
     Determine the appendage apex coordinates known before orifice opening.
 
     They come from a coordinate apex file. A biatrial surface additionally needs both apexes to tell LA from RA,
-    so missing ones are picked interactively on the input surface.
+    so missing ones are picked interactively on the input surface, with previous apexes preselected.
 
     :return: All known apex coordinates, and the subset that was picked interactively
     """
-    coordinates = _apex_coordinates_from_file_if_available(args.apex_file)
+    coordinates = _apex_coordinates_from_file_if_available(apex_file)
     if args.atrium != "LA_RA":
         return coordinates, {}
 
@@ -414,7 +471,7 @@ def _apex_coordinates_before_opening(args, paths: WorkflowPaths) -> Tuple[Dict[s
         return coordinates, {}
 
     input_surface = pv.PolyData(apply_vtk_geom_filter(smart_reader(str(paths.initial_mesh))))
-    picked = _pick_apex_coordinates(input_surface, missing_appendages)
+    picked = _pick_apex_coordinates(input_surface, missing_appendages, previous_apexes)
     return {**coordinates, **picked}, picked
 
 
@@ -428,15 +485,12 @@ def _apex_coordinates_from_file_if_available(apex_file: Optional[str]) -> Dict[s
     return _load_apex_coordinates_from_file(apex_file)
 
 
-def _pick_apex_coordinates(mesh_pv: pv.PolyData, appendages: list) -> Dict[str, Tuple[float, float, float]]:
-    """Let the user pick the apex of each given appendage ('LAA', 'RAA') on the mesh."""
-    picked = {}
-    for appendage in appendages:
-        apex_coord = pick_point(mesh_pv, f"{appendage} appendage apex")
-        if apex_coord is None:
-            raise RuntimeError(f"Apex picking for {appendage} cancelled or failed.")
-        picked[appendage] = tuple(apex_coord)
-    return picked
+def _pick_apex_coordinates(mesh_pv: pv.PolyData, appendages: list,
+                           previous_apexes: Dict[str, Coordinate]) -> Dict[str, Coordinate]:
+    """Let the user pick the apex of each given appendage ('LAA', 'RAA') on the mesh, previous apexes preselected."""
+    return {appendage: pick_point_keeping_previous(mesh_pv, f"{appendage} appendage apex",
+                                                   previous_apexes.get(appendage))
+            for appendage in appendages}
 
 
 def _map_apex_coordinates_to_ids(coordinates: Dict[str, Tuple[float, float, float]], mesh_pv: pv.PolyData,
@@ -459,6 +513,7 @@ def _prepare_surface(paths: WorkflowPaths, generator: AtrialBoundaryGenerator, a
     apex_coordinates_before_opening = {}
     # Apex coordinates picked interactively, saved at the end for test automation
     apex_coordinates_picked = {}
+    apex_file, previous_apexes = _apex_sources(args, paths.initial_mesh)
 
     # --- Step 1: Prepare Surface Geometry (Cut or Separate) ---
     if args.closed_surface:
@@ -467,7 +522,8 @@ def _prepare_surface(paths: WorkflowPaths, generator: AtrialBoundaryGenerator, a
         paths._update_stage('epi_separated', base_path=str(paths.closed_surface_epi_mesh))
 
     elif args.open_orifices:
-        apex_coordinates_before_opening, apex_coordinates_picked = _apex_coordinates_before_opening(args, paths)
+        apex_coordinates_before_opening, apex_coordinates_picked = _apex_coordinates_before_opening(
+            args, paths, apex_file, previous_apexes)
 
         # open_orifices_with_curvature may return a valid apex ID; the other openers return -1.
         cut_path, returned_apex_id = _open_orifices(args, paths, apex_coordinates_before_opening)
@@ -514,13 +570,13 @@ def _prepare_surface(paths: WorkflowPaths, generator: AtrialBoundaryGenerator, a
             apex_ids_determined = _map_apex_coordinates_to_ids(
                 apex_coordinates_before_opening, final_mesh_pv, atria_to_process)
 
-        elif args.apex_file:
-            logger.info(f"Loading apex coords from file: {args.apex_file}")
+        elif apex_file:
+            logger.info(f"Loading apex coords from file: {apex_file}")
             # Check if file contains coordinates (x,y,z) or IDs
             try:
-                df = pd.read_csv(args.apex_file)
+                df = pd.read_csv(apex_file)
             except Exception as e:
-                raise RuntimeError(f"Failed to read apex file {args.apex_file}: {e}")
+                raise RuntimeError(f"Failed to read apex file {apex_file}: {e}")
 
             # Determine file format
             has_coordinates = all(col in df.columns for col in ['atrium', 'x', 'y', 'z'])
@@ -528,7 +584,7 @@ def _prepare_surface(paths: WorkflowPaths, generator: AtrialBoundaryGenerator, a
 
             if has_coordinates:
                 logger.info("Detected coordinate-based apex file format")
-                apex_coords_dict = _load_apex_coordinates_from_file(args.apex_file)
+                apex_coords_dict = _load_apex_coordinates_from_file(apex_file)
 
                 for atrium_key in atria_to_process:
                     if atrium_key not in apex_coords_dict:
@@ -538,7 +594,7 @@ def _prepare_surface(paths: WorkflowPaths, generator: AtrialBoundaryGenerator, a
             elif has_ids:
                 logger.warning("Detected ID-based apex file format")
                 logger.warning("Point IDs may be invalid if mesh topology changed during processing")
-                apex_ids_from_file = _load_apex_ids_from_file(args.apex_file)
+                apex_ids_from_file = _load_apex_ids_from_file(apex_file)
 
                 for atrium_key in atria_to_process:
                     if atrium_key not in apex_ids_from_file:
@@ -575,7 +631,7 @@ def _prepare_surface(paths: WorkflowPaths, generator: AtrialBoundaryGenerator, a
 
         else:  # Manual interactive picking
             logger.info("No apex file provided. Starting interactive point picking on final mesh...")
-            apex_coordinates_picked = _pick_apex_coordinates(final_mesh_pv, atria_to_process)
+            apex_coordinates_picked = _pick_apex_coordinates(final_mesh_pv, atria_to_process, previous_apexes)
             apex_ids_determined = _map_apex_coordinates_to_ids(apex_coordinates_picked, final_mesh_pv, atria_to_process)
 
         # Set the determined apex IDs on the generator
@@ -609,9 +665,7 @@ def _prepare_surface(paths: WorkflowPaths, generator: AtrialBoundaryGenerator, a
 
     # Save apex coordinates to input-mesh-named CSV for test automation
     if apex_coordinates_picked:
-        input_mesh_basename = paths.initial_mesh.stem
-        input_mesh_dir = paths.initial_mesh.parent
-        apex_csv_for_testing = input_mesh_dir / f"{input_mesh_basename}_apexes.csv"
+        apex_csv_for_testing = _apex_file_of_mesh(paths.initial_mesh)
         _save_apex_coordinates_to_file(str(apex_csv_for_testing), apex_coordinates_picked)
 
         logger.info("--- Saving Apex Coordinates for Testing... ---")
