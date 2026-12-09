@@ -40,7 +40,7 @@ from vtk_openCARP_methods_ibt.AugmentA_methods.point_selection import pick_point
 from vtk_openCARP_methods_ibt.vtk_methods.converters import vtk_to_numpy
 from vtk_openCARP_methods_ibt.vtk_methods.exporting import vtk_obj_writer
 from vtk_openCARP_methods_ibt.vtk_methods.filters import apply_vtk_geom_filter, clean_polydata, get_cells_with_ids, \
-    get_feature_edges
+    get_feature_edges, vtk_append
 from vtk_openCARP_methods_ibt.vtk_methods.init_objects import init_connectivity_filter, ExtractionModes
 
 try:
@@ -49,6 +49,10 @@ except ImportError:
     from logging_setup import logger, set_log_file
 pv.set_plot_theme('dark')
 vtk_version = vtk.vtkVersion.GetVTKSourceVersion().split()[-1].split('.')[0]
+
+BIATRIAL_CHAMBER_COUNT = 2
+# Cells within this distance (mm, before scaling) of an original orifice boundary are taken as filled in by MeshFix
+ORIFICE_REOPENING_RADIUS = 0.5
 
 
 def parser():
@@ -114,46 +118,7 @@ def resample_surf_mesh(meshname, target_mesh_resolution=0.4, find_apex_with_curv
     self_intersecting_faces = m.selected_face_number()
 
     if self_intersecting_faces:
-        reader = vtk.vtkOBJReader()
-        reader.SetFileName(f'{meshname}.obj')
-        reader.Update()
-
-        boundary_edges = get_feature_edges(reader.GetOutput(), boundary_edges_on=True, feature_edges_on=False,
-                                           manifold_edges_on=False,
-                                           non_manifold_edges_on=False)
-
-        boundary_pts = vtk_to_numpy(boundary_edges.GetPoints().GetData())
-
-        # Clean the mesh from holes and self intersecting triangles
-        meshin = pv.read(f'{meshname}.obj')
-        meshfix = pymeshfix.MeshFix(meshin)  # Be careful with biatrial geometries as it might delete one chamber
-        meshfix.repair()
-        vol = meshfix.mesh.volume
-
-        pv.save_meshio(f'{meshname}_meshfix.obj', meshfix.mesh, "obj")
-
-        reader = vtk.vtkOBJReader()
-        reader.SetFileName(f'{meshname}_meshfix.obj')
-        reader.Update()
-
-        Mass = vtk.vtkMassProperties()
-        Mass.SetInputData(reader.GetOutput())
-        Mass.Update()
-
-        logger.info(f"Volume = {Mass.GetVolume()}")
-        logger.info(f"Surface = {Mass.GetSurfaceArea()}")
-
-        bd_ids = find_elements_around_path_within_radius(reader.GetOutput(), boundary_pts, 0.5 * scale)
-
-        tot_cells = set(list(range(reader.GetOutput().GetNumberOfCells())))
-        cells_no_bd = tot_cells - bd_ids
-
-        earth = apply_vtk_geom_filter(get_cells_with_ids(reader.GetOutput(), cells_no_bd))
-
-        connect = init_connectivity_filter(clean_polydata(earth), ExtractionModes.LARGEST_REGION)
-
-        vtk_obj_writer(f'{meshname}_cleaned.obj', clean_polydata(connect.GetOutput()))
-        mesh_data["vol"] = [vol]
+        mesh_data["vol"] = [repair_self_intersections(meshname, atrium, scale)]
 
         ms = pymeshlab.MeshSet()
 
@@ -243,6 +208,56 @@ def resample_surf_mesh(meshname, target_mesh_resolution=0.4, find_apex_with_curv
     df = pd.DataFrame(mesh_data)
     df.to_csv(fname, float_format="%.2f", index=False)
 
+
+
+def repair_self_intersections(meshname, atrium, scale) -> float:
+    """
+    Repair holes and self-intersections of <meshname>.obj and write the reopened result to <meshname>_cleaned.obj.
+    MeshFix keeps only the largest component, so each chamber is repaired on its own; otherwise a biatrial mesh
+    would lose its smaller atrium.
+
+    :return: Total volume of the repaired, closed chambers
+    """
+    chamber_count = BIATRIAL_CHAMBER_COUNT if atrium == "LA_RA" else 1
+    chambers = _largest_components(pv.read(f'{meshname}.obj'), chamber_count)
+    closed_chambers = [_close_and_repair(chamber) for chamber in chambers]
+    reopened_chambers = [_reopen_orifices(closed, _boundary_points(chamber), scale)
+                         for chamber, closed in zip(chambers, closed_chambers)]
+
+    vtk_obj_writer(f'{meshname}_cleaned.obj', clean_polydata(apply_vtk_geom_filter(vtk_append(reopened_chambers))))
+    return sum(closed.volume for closed in closed_chambers)
+
+
+def _largest_components(mesh: pv.PolyData, count: int) -> list:
+    region_count = mesh.connectivity('all')['RegionId'].max() + 1
+    if region_count < count:
+        raise ValueError(f"Expected {count} separate chambers but the mesh has {region_count} connected components")
+    # Regions are numbered by descending size
+    return [mesh.connectivity('specified', region_ids=[region_id]) for region_id in range(count)]
+
+
+def _close_and_repair(chamber: pv.PolyData) -> pv.PolyData:
+    """Fill the orifices and remove self-intersections; MeshFix drops all but the largest component."""
+    meshfix = pymeshfix.MeshFix(chamber)
+    meshfix.repair()
+    logger.info(f"Repaired chamber: volume = {meshfix.mesh.volume}, surface = {meshfix.mesh.area}")
+    return meshfix.mesh
+
+
+def _boundary_points(mesh: vtk.vtkPolyData) -> np.ndarray:
+    boundary_edges = get_feature_edges(mesh, boundary_edges_on=True, feature_edges_on=False,
+                                       manifold_edges_on=False, non_manifold_edges_on=False)
+    return vtk_to_numpy(boundary_edges.GetPoints().GetData())
+
+
+def _reopen_orifices(closed_chamber: vtk.vtkPolyData, boundary_pts: np.ndarray, scale) -> vtk.vtkPolyData:
+    """Remove the cells MeshFix filled in, i.e. those near the original orifice boundaries."""
+    filled_cell_ids = find_elements_around_path_within_radius(closed_chamber, boundary_pts,
+                                                              ORIFICE_REOPENING_RADIUS * scale)
+    kept_cell_ids = set(range(closed_chamber.GetNumberOfCells())) - filled_cell_ids
+    reopened = apply_vtk_geom_filter(get_cells_with_ids(closed_chamber, kept_cell_ids))
+
+    return init_connectivity_filter(clean_polydata(reopened), ExtractionModes.LARGEST_REGION).GetOutput()
 
 
 def resample_mesh_set(mesh_set, out_dict, scale, target_mesh_resolution, tgt_edge_length):
