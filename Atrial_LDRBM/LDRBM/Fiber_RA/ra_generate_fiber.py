@@ -61,6 +61,13 @@ except ImportError:
 
 vtk_version = vtk.vtkVersion.GetVTKSourceVersion().split()[-1].split('.')[0]
 
+# The first pectinate muscle runs from the crista terminalis to the RAA apex
+PM1_PATH_NAME = "first pectinate muscle (crista terminalis to RAA apex)"
+PM1_LIKELY_CAUSE = ("the RAA apex lies on or next to the crista terminalis band; pick the RAA apex at the "
+                    "appendage tip.")
+BB_PATH_NAME = "Bachmann bundle (SVC to TV lateral wall)"
+BB_LIKELY_CAUSE = "the SVC and TV orifices or the RAA apex lie too close together; check their positions."
+
 
 def _load_vtx_ids(vtx_path: str) -> np.ndarray:
     ids_ = np.loadtxt(vtx_path, skiprows=2, dtype=int)
@@ -706,7 +713,8 @@ def ra_generate_fiber(model, args, job):
     # Pectinate muscle going from the septum spurius to the RAA apex
     pm = Method.dijkstra_path(surface, RAA_CT_id, point_apx_id)
 
-    pm = Method.downsample_path(pm, int(len(pm) * cfg.pm.pm1_downsample_fraction))
+    pm = Method.downsample_path(pm, Method.downsample_step(pm, cfg.pm.pm1_downsample_fraction, PM1_PATH_NAME,
+                                                           PM1_LIKELY_CAUSE))
     if args.debug:
         Method.create_pts(pm, 'pm_0_downsampled', f'{args.mesh}_surf/')
 
@@ -876,7 +884,8 @@ def ra_generate_fiber(model, args, job):
 
     np.savetxt(job.ID + '/bb.txt', bachmann_bundle_points_data, fmt='%.5f')  # Change directory
 
-    bb_step = int(len(bachmann_bundle_points_data) * cfg.bb.bb_downsample_fraction)
+    bb_step = Method.downsample_step(bachmann_bundle_points_data, cfg.bb.bb_downsample_fraction, BB_PATH_NAME,
+                                     BB_LIKELY_CAUSE)
     bb_points = downsample_path(bachmann_bundle_points_data, bb_step)
 
     tag = Method.assign_element_tag_around_path_within_radius(model, bb_points, w_bb, tag, bachmann_bundel_right)

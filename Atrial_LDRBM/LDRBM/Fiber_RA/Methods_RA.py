@@ -56,6 +56,27 @@ except ImportError:
 vtk_version = vtk.vtkVersion.GetVTKSourceVersion().split()[-1].split('.')[0]
 
 
+MIN_DOWNSAMPLE_STEP = 1
+
+
+class PathTooShortError(ValueError):
+    """A fiber bundle path has too few points to be downsampled and fitted with a spline."""
+
+
+def downsample_step(points_data, fraction: float, path_name: str, likely_cause: str) -> int:
+    """
+    Downsampling step for a path as a fraction of its point count.
+
+    :raises PathTooShortError: If the path is too short for a step of at least one point; a path that short means
+        its end points nearly coincide, which a wrong landmark causes, so the error names the likely cause.
+    """
+    step = int(len(points_data) * fraction)
+    if step < MIN_DOWNSAMPLE_STEP:
+        raise PathTooShortError(f"The {path_name} path has only {len(points_data)} points, too few to downsample "
+                                f"(fraction {fraction}). Likely cause: {likely_cause}")
+    return step
+
+
 def downsample_path(points_data, step):
     # down sampling
     path_all = np.asarray(
